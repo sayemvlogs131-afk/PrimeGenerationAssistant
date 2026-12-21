@@ -1,39 +1,62 @@
 ﻿from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.api import auth as auth_api
 from backend.api import dashboard as dashboard_api
 from backend.api import data as data_api
+from backend.api import database as database_api
+from backend.api import events as events_api
+from backend.api import giveaways as giveaways_api
 from backend.api import members as members_api
 from backend.api import messages as messages_api
 from backend.api import meta as meta_api
 from backend.api import moderation as moderation_api
+from backend.api import reaction_roles as reaction_roles_api
 from backend.api import roles as roles_api
 from backend.api import servers as servers_api
 from backend.api import settings as settings_api
+from backend.api import suggestions as suggestions_api
+from backend.api import tickets as tickets_api
 from backend.config import web_settings
 from backend.security.sessions import SessionStore
-from backend.security.utils import RateLimiter
+from backend.security.utils import RateLimiter, client_ip
 import backend.services.bot_runtime as bot_runtime
 from backend.services.bot_runtime import RuntimeState
 from backend.services.discord_api import DiscordREST
 from config import settings as bot_settings
 
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s")
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",
+)
 log = logging.getLogger("prime-control")
+
+NO_STORE_PREFIXES = (
+    "/auth", "/servers", "/settings", "/dashboard", "/members", "/moderation",
+    "/roles", "/messages", "/data", "/tickets", "/giveaways", "/suggestions",
+    "/reaction-roles", "/database", "/meta", "/events",
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from database.database import Database
-    db = Database(bot_settings.database_path, remote_url=bot_settings.turso_url, auth_token=bot_settings.turso_auth_token)
+
+    if web_settings.session_secret == "CHANGE_ME_TO_A_LONG_RANDOM_SECRET":
+        log.warning("SESSION_SECRET is using the insecure default. Set a strong value in backend/.env.")
+    if not web_settings.owner_discord_id:
+        log.warning("OWNER_DISCORD_ID is not configured; owner-only checks will rely on session only.")
+
+    db = Database(web_settings.database_path, remote_url=bot_settings.turso_url, auth_token=bot_settings.turso_auth_token)
     await db.init()
     st = RuntimeState(db)
     bot_runtime.state = st
@@ -42,8 +65,9 @@ async def lifespan(app: FastAPI):
     app.state.runtime = st
     app.state.sessions = SessionStore(web_settings.session_secret)
     app.state.oauth_states = {}
+    app.state.guild_perm_cache = {}
     app.state.login_limiter = RateLimiter(10, 60)
-    app.state.api_limiter = RateLimiter(120, 60)
+    app.state.api_limiter = RateLimiter(300, 60)
     app.state.discord = DiscordREST(
         bot_token=bot_settings.token,
         client_id=web_settings.discord_client_id,
@@ -60,38 +84,75 @@ async def lifespan(app: FastAPI):
         log.exception("Bot token check failed; dashboard will start but bot actions may fail")
 
     async def cleanup_loop():
-        import asyncio
         while True:
             await asyncio.sleep(300)
             app.state.sessions.cleanup()
             now = time.time()
-            expired = [k for k, v in app.state.oauth_states.items() if now - v > 600]
+            expired = [k for k, v in list(app.state.oauth_states.items()) if now - v > 600]
             for k in expired:
                 app.state.oauth_states.pop(k, None)
-    import asyncio
+            perm_cache = app.state.__dict__.get("guild_perm_cache")
+            if isinstance(perm_cache, dict):
+                stale = [k for k, v in perm_cache.items() if now - v[0] > 300]
+                for k in stale:
+                    perm_cache.pop(k, None)
+
     cleanup_task = asyncio.create_task(cleanup_loop(), name="session-cleanup")
+    log.info("PRIME CONTROL backend ready (db=%s, frontend=%s)", db.backend, web_settings.frontend_url)
 
     yield
 
     cleanup_task.cancel()
+    try:
+        await cleanup_task
+    except (asyncio.CancelledError, Exception):
+        pass
     await app.state.discord.close()
     await db.close()
 
 
-app = FastAPI(title="PRIME CONTROL API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="PRIME CONTROL API", version="1.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def security_and_rate_limit(request: Request, call_next):
+    path = request.url.path
+    if path != "/health" and request.method != "OPTIONS":
+        limiter = getattr(request.app.state, "api_limiter", None)
+        if limiter is not None:
+            try:
+                limiter.check(client_ip(request))
+            except HTTPException as exc:
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    if path.startswith(NO_STORE_PREFIXES):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[web_settings.frontend_url, "http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=list(dict.fromkeys([
+        web_settings.frontend_url,
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ])),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
+    max_age=600,
 )
+
 
 @app.get("/health")
 async def health():
     st = getattr(app.state, "runtime", None)
     return {"ok": True, "service": "prime-control", "bot": st.status_payload() if st else {"connected": False}}
+
 
 app.include_router(auth_api.router)
 app.include_router(servers_api.router)
@@ -103,3 +164,9 @@ app.include_router(moderation_api.router)
 app.include_router(roles_api.router)
 app.include_router(messages_api.router)
 app.include_router(data_api.router)
+app.include_router(tickets_api.router)
+app.include_router(giveaways_api.router)
+app.include_router(suggestions_api.router)
+app.include_router(reaction_roles_api.router)
+app.include_router(database_api.router)
+app.include_router(events_api.router)

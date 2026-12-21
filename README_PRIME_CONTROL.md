@@ -3,44 +3,104 @@
 Private owner-only web dashboard for **ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ**.
 
 ## What this contains
-- `backend/` — FastAPI backend + Discord OAuth2 + Discord REST actions + shared SQLite DB access.
-- `frontend/` — React (Vite) dashboard UI (GitHub Pages-ready build).
-- Existing bot remains in root (`main.py`, `cogs/`, `database/`).
+- `backend/` — FastAPI backend: Discord OAuth2 login, owner check, Discord REST actions, guild-scoped DB access, SSE live refresh.
+- `frontend/` — React + Vite dashboard UI (static build, GitHub Pages-ready, `HashRouter`).
+- Existing bot remains in root (`main.py`, `cogs/`, `database/`); the dashboard reads/writes the **same SQLite database** (`database/bot.db` by default) and does **not** open a second Discord Gateway connection.
 
-## Important architecture notes
-- GitHub Pages hosts only the frontend (static). It cannot run Python.
-- The backend must run separately on a Python host with HTTPS.
-- The backend uses the **same SQLite database** as the bot (`database/bot.db` by default).
-- The dashboard is **owner-only** (Discord OAuth2 + `OWNER_DISCORD_ID` check server-side).
-- The backend uses Discord **bot token + REST API** for server actions (no user token for admin actions).
+## Dashboard modules
+| Page | What it does |
+| --- | --- |
+| Overview | Live bot status, member/role/channel counts, 14/30-day activity chart, module breakdown, quick links |
+| Members | Search members, view roles/joined date, add/remove roles, view warnings & moderation history, clear active warning |
+| Moderation | Warn, timeout, untimeout, kick, ban, unban with reason + optional message purge (1h/6h/24h/3d/7d) and case log |
+| Roles | Create, edit (name, color, hoist, mentionable), delete roles; `@everyone`/managed roles protected in UI |
+| Announcements | Send messages with optional `@everyone` and full embed builder (title, description, color, footer, images, up to 25 fields) with live Discord-style preview |
+| Utility | Custom polls (2–5 options), send saved welcome/farewell test messages, quick links |
+| AutoMod | Manage banned words/phrases and AutoMod settings stored in the shared DB |
+| Levels | XP leaderboard, level rewards, manual XP/level adjustments |
+| Reaction Roles | Role panels and button/emoji mappings |
+| Tickets | Ticket panels, settings, transcript view/handling |
+| Suggestions | Suggestion list, status changes, owner approve/deny/delete, vote counts |
+| Giveaways | Create/end/reroll giveaways, entries overview |
+| Settings | Guild-scoped bot settings (welcome/farewell, logs, modules, etc.) |
+| Bot Config | Runtime connection status, application profile, global slash commands list |
+| Database | DB stats, create/download backups, JSON export, JSON import (merge/replace with typed confirmation) |
+
+## Architecture notes
+- GitHub Pages hosts **only the static frontend**. It cannot run Python.
+- The backend must run separately on a Python host reachable over **HTTPS**.
+- Auth flow: Discord OAuth2 (`identify guilds`) → backend verifies `OWNER_DISCORD_ID` → server-side session cookie → guild authorization checked on every request. The browser never receives the bot token or client secret.
+- Discord user token is used only for `/users/@me` and `/users/@me/guilds`; every admin action uses the **bot token + Discord REST**.
+- Real-time refresh uses Server-Sent Events (`/events/{guild_id}/stream`) with polling fallback (`/events/{guild_id}/changes`).
+- Mutations require the `X-CSRF-Token` header (returned by `/auth/me`).
 
 ## Quick local run (Windows)
-1. Install backend deps (in venv):
-   - `\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt`
-2. Create `backend/.env` from `backend/.env.example` and fill:
-   - `DISCORD_TOKEN` (already in root .env can be reused)
-   - `DISCORD_CLIENT_SECRET`
-   - `OWNER_DISCORD_ID=YOUR_DISCORD_USER_ID`
-   - `FRONTEND_URL=http://localhost:5173`
-   - `BACKEND_URL=http://localhost:8000`
-   - `SESSION_SECRET` (long random string)
-3. Run backend:
-   - `\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000`
-4. Run frontend:
-   - `cd frontend`
-   - `npm install`
-   - `npm run dev`
-5. Open `http://localhost:5173`
+1. Install backend deps in the repo venv:
+   `.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt`
+2. Create `backend/.env` from `backend/.env.example` and set (see env table below).
+3. Start backend (repo root):
+   `backend\run_backend.bat`  (or `.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000`)
+4. Frontend:
+   ```
+   cd frontend
+   npm install
+   copy .env.example .env
+   npm run dev
+   ```
+5. Open `http://localhost:5173`.
+
+## Environment variables
+Backend (`backend/.env`, never committed; root `.env` is loaded first for shared bot values):
+| Variable | Purpose |
+| --- | --- |
+| `DISCORD_TOKEN` | Bot token (can live in root `.env`) |
+| `DISCORD_CLIENT_ID` | Discord application/client ID (defaults to `APP_ID`) |
+| `DISCORD_CLIENT_SECRET` | OAuth2 client secret from Developer Portal |
+| `DISCORD_REDIRECT_URI` | Must exactly match the redirect added in Developer Portal |
+| `OWNER_DISCORD_ID` | Your Discord user ID (falls back to `OWNER_ID`) |
+| `TEST_GUILD_ID` / `ALLOWED_GUILD_ID` | The single server the dashboard may manage |
+| `FRONTEND_URL` | Exact frontend origin (CORS + post-login redirect) |
+| `BACKEND_URL` | Public backend base URL (used for links) |
+| `DATABASE_PATH` | SQLite path, relative to repo root or absolute (default `database/bot.db`) |
+| `BACKUP_DIR` | Backup output dir (default `database/backups`) |
+| `SESSION_SECRET` | Long random string for signing sessions |
+| `COOKIE_SECURE` | Optional bool; defaults to `true` when redirect URI is HTTPS |
+| `COOKIE_SAMESITE` | Optional `lax`/`strict`/`none`; defaults to `none` for HTTPS, `lax` otherwise |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Optional cloud DB via libSQL |
+
+Frontend (`frontend/.env`, build-time):
+| Variable | Purpose |
+| --- | --- |
+| `VITE_API_BASE` | Public backend base URL (no secrets) |
 
 ## Discord Developer Portal setup
-- OAuth2 Redirect URL must exactly match `DISCORD_REDIRECT_URI` (e.g. `http://localhost:8000/auth/callback`).
-- Enable scopes used by dashboard login: `identify`, `guilds`.
-- For bot/server actions keep bot installed in your server with needed permissions.
+- OAuth2 Redirect URL must exactly match `DISCORD_REDIRECT_URI`.
+- Scopes: `identify`, `guilds`.
+- Bot must be in the managed server with the permissions needed for the actions you use.
 
-## Security
-- Never put bot token or client secret in frontend.
-- Backend validates owner + guild + bot installation server-side.
-- OAuth state is validated; sessions are signed/expiring; CSRF header required for mutations.
+## Production deployment checklist
+1. Deploy backend to an HTTPS Python host; set all backend env vars:
+   - `DISCORD_CLIENT_SECRET`, `SESSION_SECRET`, `OWNER_DISCORD_ID`, `TEST_GUILD_ID`
+   - `FRONTEND_URL=https://<your-pages-origin>` (exact origin, no trailing slash)
+   - `BACKEND_URL=https://<your-backend-host>`
+   - `DISCORD_REDIRECT_URI=https://<your-backend-host>/auth/callback`
+   - `DATABASE_PATH` pointing to the shared DB (must be persistent storage; or use Turso)
+   - `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none` (needed for cross-site GitHub Pages frontend; requires HTTPS)
+2. Add the production redirect URL in Discord Developer Portal.
+3. Frontend: create `frontend/.env` with `VITE_API_BASE=https://<your-backend-host>`, run `npm.cmd run build`, publish `frontend/dist`.
+   - For GitHub Pages project sites, build with `GITHUB_PAGES_BASE=/<repo-name>/`.
+   - GitHub Pages requires the repo to be **public** (or use another static host for private repos).
+4. Verify `GET https://<backend>/health` returns `{"ok": true, ...}`.
+
+## Security notes
+- Never commit `.env`, bot tokens, client secrets, session secrets, or database files.
+- Owner check and guild authorization happen server-side on every request.
+- OAuth `state` is validated and single-use/expiring; sessions are signed cookies; CSRF header required for mutations; rate limiting on login and API.
+- If a token or secret was ever pasted into chat or logs, rotate it in the Discord Developer Portal before deploying.
 
 ## Status
-This is a working foundation (auth, server selection, overview, shared settings, members/moderation/roles/announcements real actions). Extend pages/endpoints to cover every module in the same pattern.
+- Backend: 16 routers registered, OpenAPI covers all modules; smoke test passes 103/104 checks (the one miss is a path-traversal URL correctly rejected with 404 instead of the test's expected 400).
+- Frontend: production build passes (`npm.cmd run build`); all 17 dashboard pages wired to the backend.
+- Live OAuth/action testing requires `backend/.env` secrets and a deployed HTTPS backend.
+
+See `docs/PRIME_CONTROL_SETUP.md` for the step-by-step setup guide.

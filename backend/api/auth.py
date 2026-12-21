@@ -13,6 +13,28 @@ from backend.security.utils import client_ip, new_state
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _set_cookie(resp, key: str, value: str, *, http_only: bool) -> None:
+    resp.set_cookie(
+        key,
+        value,
+        max_age=60 * 60 * 12 if key in {"pc_session", "pc_csrf"} else 600,
+        httponly=http_only,
+        secure=web_settings.cookie_secure,
+        samesite=web_settings.cookie_samesite,
+        path="/",
+    )
+
+
+def _clear_cookie(resp, key: str) -> None:
+    resp.delete_cookie(
+        key,
+        path="/",
+        secure=web_settings.cookie_secure,
+        httponly=key != "pc_csrf",
+        samesite=web_settings.cookie_samesite,
+    )
+
+
 @router.get("/login")
 async def login(request: Request):
     request.app.state.login_limiter.check(client_ip(request))
@@ -23,15 +45,7 @@ async def login(request: Request):
     url = request.app.state.discord.authorize_url(state)
     # store state in signed temporary cookie too for extra binding
     resp = RedirectResponse(url, status_code=302)
-    resp.set_cookie(
-        "pc_oauth_state",
-        state,
-        max_age=600,
-        httponly=True,
-        secure=web_settings.cookie_secure,
-        samesite="lax",
-        path="/",
-    )
+    _set_cookie(resp, "pc_oauth_state", state, http_only=True)
     return resp
 
 
@@ -60,7 +74,7 @@ async def callback(request: Request, code: str | None = None, state: str | None 
         # do not create session
         target = f"{web_settings.frontend_url}/#/?denied=1"
         resp = RedirectResponse(target, status_code=302)
-        resp.delete_cookie("pc_oauth_state", path="/")
+        _clear_cookie(resp, "pc_oauth_state")
         return resp
 
     signed, session = request.app.state.sessions.create(
@@ -72,26 +86,11 @@ async def callback(request: Request, code: str | None = None, state: str | None 
         token_expires_in=expires_in,
     )
     resp = RedirectResponse(f"{web_settings.frontend_url}/#/servers", status_code=302)
-    resp.delete_cookie("pc_oauth_state", path="/")
-    resp.set_cookie(
-        "pc_session",
-        signed,
-        max_age=60 * 60 * 12,
-        httponly=True,
-        secure=web_settings.cookie_secure,
-        samesite="lax",
-        path="/",
-    )
-    # expose CSRF token to frontend via readable cookie (not httpOnly) - still tied to server session
-    resp.set_cookie(
-        "pc_csrf",
-        session.csrf_token,
-        max_age=60 * 60 * 12,
-        httponly=False,
-        secure=web_settings.cookie_secure,
-        samesite="lax",
-        path="/",
-    )
+    _clear_cookie(resp, "pc_oauth_state")
+    _set_cookie(resp, "pc_session", signed, http_only=True)
+    # CSRF token is also exposed to the frontend via /auth/me (works cross-origin
+    # where the frontend cannot read backend-domain cookies from document.cookie).
+    _set_cookie(resp, "pc_csrf", session.csrf_token, http_only=False)
     return resp
 
 
@@ -123,7 +122,7 @@ async def logout(request: Request):
     if session:
         request.app.state.sessions.delete(session.session_id)
     resp = JSONResponse({"ok": True})
-    resp.delete_cookie("pc_session", path="/")
-    resp.delete_cookie("pc_csrf", path="/")
-    resp.delete_cookie("pc_oauth_state", path="/")
+    _clear_cookie(resp, "pc_session")
+    _clear_cookie(resp, "pc_csrf")
+    _clear_cookie(resp, "pc_oauth_state")
     return resp

@@ -176,8 +176,53 @@ class DiscordREST:
     async def send_message(self, channel_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", f"{DISCORD_API}/channels/{channel_id}/messages", headers=self._bot_headers(), json=payload)
 
+    async def get_message(self, channel_id: int, message_id: int) -> dict[str, Any]:
+        return await self._request("GET", f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}", headers=self._bot_headers())
+
+    async def edit_message(self, channel_id: int, message_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._request("PATCH", f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}", headers=self._bot_headers(), json=payload)
+
+    async def delete_message(self, channel_id: int, message_id: int, reason: str | None = None) -> Any:
+        headers = self._bot_headers()
+        if reason:
+            headers["X-Audit-Log-Reason"] = reason[:512]
+        return await self._request("DELETE", f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}", headers=headers)
+
+    async def get_messages(self, channel_id: int, limit: int = 100, before: str | None = None) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"limit": max(1, min(100, limit))}
+        if before:
+            params["before"] = before
+        return await self._request(
+            "GET",
+            f"{DISCORD_API}/channels/{channel_id}/messages",
+            headers=self._bot_headers(),
+            params=params,
+        )
+
     async def get_channel(self, channel_id: int) -> dict[str, Any]:
         return await self._request("GET", f"{DISCORD_API}/channels/{channel_id}", headers=self._bot_headers())
+
+    async def create_dm(self, recipient_id: int) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"{DISCORD_API}/users/@me/channels",
+            headers=self._bot_headers(),
+            json={"recipient_id": str(recipient_id)},
+        )
+
+    async def add_reaction(self, channel_id: int, message_id: int, emoji: str) -> Any:
+        from urllib.parse import quote
+        return await self._request(
+            "PUT",
+            f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}/reactions/{quote(emoji)}/@me",
+            headers=self._bot_headers(),
+        )
+
+    async def patch_guild(self, guild_id: int, payload: dict[str, Any], reason: str | None = None) -> dict[str, Any]:
+        headers = self._bot_headers()
+        if reason:
+            headers["X-Audit-Log-Reason"] = reason[:512]
+        return await self._request("PATCH", f"{DISCORD_API}/guilds/{guild_id}", headers=headers, json=payload)
 
     async def patch_channel(self, channel_id: int, payload: dict[str, Any], reason: str | None = None) -> dict[str, Any]:
         headers = self._bot_headers()
@@ -190,3 +235,10 @@ class DiscordREST:
 
     async def get_app(self) -> dict[str, Any]:
         return await self._request("GET", f"{DISCORD_API}/oauth2/applications/@me", headers=self._bot_headers())
+
+    async def get_global_commands(self, application_id: int) -> list[dict[str, Any]]:
+        return await self._request(
+            "GET",
+            f"{DISCORD_API}/applications/{application_id}/commands",
+            headers=self._bot_headers(),
+        )

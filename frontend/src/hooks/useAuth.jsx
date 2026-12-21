@@ -1,19 +1,59 @@
-﻿import React, { createContext, useContext, useEffect, useState } from "react";
-import { api } from "../api/client";
+﻿import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { api, setCsrfToken } from "../api/client";
 
 const AuthCtx = createContext(null);
-export function useAuth() { return useContext(AuthCtx); }
+
+export function useAuth() {
+  return useContext(AuthCtx);
+}
 
 export function AuthProvider({ children }) {
-  const [state, setState] = useState({ loading: true, authenticated: false, user: null, denied: false });
-  async function refresh() {
+  const [state, setState] = useState({
+    loading: true,
+    authenticated: false,
+    user: null,
+    denied: false,
+  });
+
+  const refresh = useCallback(async () => {
     try {
       const me = await api("/auth/me");
-      setState({ loading: false, authenticated: !!me.authenticated, user: me.user || null, denied: !!me.denied });
+      setCsrfToken(me.csrfToken || "");
+      setState({
+        loading: false,
+        authenticated: !!me.authenticated,
+        user: me.user || null,
+        denied: !!me.denied,
+      });
     } catch {
+      setCsrfToken("");
       setState({ loading: false, authenticated: false, user: null, denied: false });
     }
-  }
-  useEffect(() => { refresh(); }, []);
-  return <AuthCtx.Provider value={{ ...state, refresh }}>{children}</AuthCtx.Provider>;
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch {
+      // Clear local state regardless; the session cookie will expire server-side.
+    }
+    setCsrfToken("");
+    setState({ loading: false, authenticated: false, user: null, denied: false });
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    function onUnauthorized() {
+      setCsrfToken("");
+      setState({ loading: false, authenticated: false, user: null, denied: false });
+    }
+    window.addEventListener("prime-control:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("prime-control:unauthorized", onUnauthorized);
+  }, []);
+
+  const value = useMemo(() => ({ ...state, refresh, logout }), [state, refresh, logout]);
+  return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

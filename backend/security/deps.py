@@ -1,5 +1,7 @@
 ﻿from __future__ import annotations
 
+import secrets
+
 from fastapi import Depends, HTTPException, Request
 
 from backend.config import web_settings
@@ -19,9 +21,9 @@ def require_owner(session: Session = Depends(get_session)) -> Session:
     return session
 
 
-def require_csrf(request: Request, session: Session = Depends(get_session)) -> Session:
-    # CSRF: double-submit token (cookie session + header).
+def require_csrf(request: Request, session: Session = Depends(require_owner)) -> Session:
+    # CSRF: double-submit token (signed session + header).
     header = request.headers.get("x-csrf-token", "")
-    if not header or header != session.csrf_token:
+    if not header or not secrets.compare_digest(header, session.csrf_token):
         raise HTTPException(status_code=403, detail="Invalid CSRF token")
     return session

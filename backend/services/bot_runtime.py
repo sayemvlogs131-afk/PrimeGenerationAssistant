@@ -38,6 +38,15 @@ class RuntimeState:
             "uptime_seconds": int((datetime.now(UTC) - self.start_time).total_seconds()),
         }
 
+    @property
+    def bot_user_id(self) -> int | None:
+        if self.bot_user and self.bot_user.get("id"):
+            try:
+                return int(self.bot_user["id"])
+            except Exception:
+                return None
+        return None
+
 
 state: RuntimeState | None = None
 
