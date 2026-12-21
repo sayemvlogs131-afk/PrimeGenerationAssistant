@@ -1,0 +1,27 @@
+﻿from __future__ import annotations
+
+from fastapi import Depends, HTTPException, Request
+
+from backend.config import web_settings
+from backend.security.sessions import Session
+
+
+def get_session(request: Request) -> Session:
+    session = request.app.state.sessions.get(request.cookies.get("pc_session"))
+    if not session:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return session
+
+
+def require_owner(session: Session = Depends(get_session)) -> Session:
+    if web_settings.owner_discord_id and session.user_id != web_settings.owner_discord_id:
+        raise HTTPException(status_code=403, detail="ACCESS DENIED")
+    return session
+
+
+def require_csrf(request: Request, session: Session = Depends(get_session)) -> Session:
+    # CSRF: double-submit token (cookie session + header).
+    header = request.headers.get("x-csrf-token", "")
+    if not header or header != session.csrf_token:
+        raise HTTPException(status_code=403, detail="Invalid CSRF token")
+    return session

@@ -1,0 +1,108 @@
+Prime Generation Assistant - Test Checklist
+===========================================
+
+PRE-FLIGHT
+[ ] Python 3.12+ installed (python --version)
+[ ] Dependencies installed (pip install -r requirements.txt)
+[ ] .env contains valid DISCORD_TOKEN, TEST_GUILD_ID, OWNER_ID
+[ ] Bot intents enabled in Developer Portal (Members, Message Content)
+[ ] Bot invited with applications.commands scope
+
+STARTUP
+[ ] python main.py starts without traceback
+[ ] Console shows: Database initialized
+[ ] Console shows: Loaded extension for each cog
+[ ] Console shows: Synced guild/global commands
+[ ] Console shows: Logged in as <bot>
+
+BASIC
+[ ] /ping responds with latency
+[ ] /help shows category menu and category pages work
+[ ] /botinfo shows bot details
+[ ] /serverinfo shows server details
+[ ] /userinfo shows member details
+[ ] /avatar shows avatar
+[ ] /invite returns invite link
+
+CONFIGURATION
+[ ] /setup shows guided menu
+[ ] /config view shows defaults
+[ ] /config set-log-channel works
+[ ] /config reset shows confirmation and resets section
+
+MODERATION
+[ ] /warn adds warning; /warnings shows it; /clearwarn removes it
+[ ] /timeout applies timeout; /untimeout removes it
+[ ] /kick/ban/unban work on a test user (careful)
+[ ] /clear deletes messages
+[ ] /slowmode sets/clears slowmode
+[ ] /lock /unlock toggles channel
+[ ] /nick changes nickname
+[ ] /role-add /role-remove work with hierarchy checks
+[ ] /modstats shows counts
+[ ] Mod actions are logged to mod log channel
+
+AUTOMOD
+[ ] /automod toggle enabled:True
+[ ] /automod add-word adds blocked word; message gets deleted
+[ ] invite/link/mention/spam/duplicate filters behave as configured
+[ ] /automod whitelist-channel exempts a channel
+[ ] /automod status shows settings
+
+WELCOME/FAREWELL
+[ ] /welcome setup sets channel + message
+[ ] /welcome test posts embed
+[ ] /farewell setup + /farewell test work
+[ ] Real join/leave triggers messages (test with alt)
+
+TICKETS
+[ ] /ticket setup configures category/log/staff role
+[ ] /ticket panel posts panel
+[ ] Button opens ticket (private channel, perms correct)
+[ ] /ticket claim / add / remove work
+[ ] /ticket transcript generates TXT
+[ ] /ticket close then /ticket reopen works
+[ ] Ticket logs posted
+
+LOGGING
+[ ] Message edit/delete logged
+[ ] Member join/leave logged
+[ ] Role add/remove logged
+[ ] Channel create/delete/update logged
+[ ] Voice join/leave logged
+
+AUTOROLES
+[ ] /autorole add role works
+[ ] New member receives role
+[ ] /autorole disable stops assignment
+
+REACTION ROLES
+[ ] /reactionrole create creates panel
+[ ] /reactionrole add adds button/option
+[ ] Clicking button toggles role
+[ ] Works after bot restart
+
+GIVEAWAYS
+[ ] /giveaway create posts giveaway
+[ ] Entry button records entry (no duplicates)
+[ ] /giveaway end selects winner
+[ ] /giveaway reroll works
+[ ] Active giveaway recovers after restart
+
+LEVELS
+[ ] Messages grant XP (cooldown respected)
+[ ] /rank shows progress
+[ ] /leaderboard shows top users
+[ ] /levels add-reward grants role on level-up
+[ ] Disabled channel does not grant XP
+
+SUGGESTIONS
+[ ] /suggestions setup sets channel
+[ ] /suggest opens modal and posts suggestion
+[ ] Upvote/downvote updates counts and prevents duplicate per-user vote state
+[ ] /suggestion approve/deny/consider updates status
+
+OWNER/MAINT
+[ ] /backup-db creates backup file in database/backups
+[ ] /sync-commands works for owner
+[ ] Bot restart preserves DB/settings

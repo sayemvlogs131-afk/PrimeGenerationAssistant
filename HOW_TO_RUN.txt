@@ -1,0 +1,58 @@
+How to use (Prime Generation Assistant)
+======================================
+
+START (background, recommended)
+- Double-click: START_BOT.bat
+- Bot runs in background. Logs go to logs\bot.log
+
+START (console window, for debugging)
+- Double-click: START_BOT_CONSOLE.bat
+- Keep the window open.
+
+STOP
+- Double-click: STOP_BOT.bat
+
+RESTART
+- Double-click: RESTART_BOT.bat
+
+WATCHDOG (KEEPS BOT ALIVE)
+- Double-click: INSTALL_WATCHDOG.bat (once)
+- Checks every 2 minutes and restarts the bot automatically if it crashes.
+- Works together with auto-start; no duplicate bots.
+
+AUTO-START WHEN YOU LOG INTO WINDOWS
+- Double-click: INSTALL_AUTOSTART.bat
+- Creates a Windows Scheduled Task named "PrimeGenerationAssistantBot"
+- Starts ~20 seconds after logon, in background.
+- Remove with: UNINSTALL_AUTOSTART.bat
+
+LOGS
+- logs\bot.log      (bot output)
+- logs\bot.err.log  (errors)
+- logs\startup.log  (startup/install log)
+- OPEN_LOGS.bat opens bot.log
+
+DUPLICATE COMMANDS FIX
+- This project now syncs guild commands and clears global commands to avoid duplicates.
+- If you still see duplicates once, run /sync-commands (owner) or use RESTART_BOT.bat.
+
+TEST THE BOT (OWNER)
+- Run /test and pick an option: all, bot, database, commands, embeds, permissions, voice, cogs.
+- It only reads/checks things; it never changes settings.
+- Add send_samples:Yes to also see sample embeds.
+
+JOIN VOICE AND STAY THERE
+- Join a voice channel in the server, then run /join.
+- The bot stays in that channel until this PC turns off (or you run /leave).
+- After a restart it automatically rejoins the saved channel.
+- /voice-status shows the saved channel. Owner/admin only.
+
+CLOUD DATABASE (data not on your PC)
+- Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to .env (free at dashboard.turso.dev).
+- Restart the bot. All data is then stored in the cloud.
+- See README.md for exact steps.
+
+IMPORTANT
+- Keep .env private (contains bot token).
+- Do not run multiple copies at the same time.
+- Auto-start works only while this folder stays in the same place.
