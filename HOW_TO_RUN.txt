@@ -44,8 +44,11 @@ TEST THE BOT (OWNER)
 JOIN VOICE AND STAY THERE
 - Join a voice channel in the server, then run /join.
 - The bot stays in that channel until this PC turns off (or you run /leave).
-- After a restart it automatically rejoins the saved channel.
-- /voice-status shows the saved channel. Owner/admin only.
+- After a restart, disconnect, kick, channel move, or internet/gateway outage it
+  rejoins the saved channel automatically (watchdog checks every 10 seconds).
+- /voice-status shows the saved channel and live health.
+- /voice-reconnect forces a fresh reconnect to the saved channel.
+- /leave disconnects and turns auto-rejoin off. Owner/admin only.
 
 CLOUD DATABASE (data not on your PC)
 - Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to .env (free at dashboard.turso.dev).

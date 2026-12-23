@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
-import os
 from typing import Any
 
 import discord
@@ -118,25 +117,56 @@ class Testing(commands.Cog):
         return [(name, bool(ok), "Granted" if ok else "Missing") for name, ok in required.items()]
 
     def _check_voice(self, interaction: discord.Interaction) -> list[Check]:
+        from cogs.voice import STATE_PATH, VOICE_TYPES, Voice as VoiceCog
+
         guild = interaction.guild
         assert guild is not None
         nacl_ok = importlib.util.find_spec("nacl") is not None
         davey_ok = importlib.util.find_spec("davey") is not None
         intents_ok = bool(self.bot.intents.voice_states)
-        state: dict[str, Any] = {}
+        saved: dict[str, Any] | None = None
         try:
-            with open(os.path.join("data", "voice_state.json"), "r", encoding="utf-8") as handle:
-                state = json.load(handle)
-        except (OSError, ValueError):
-            pass
-        saved = state.get(str(guild.id))
+            data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                entry = data.get(str(guild.id))
+                if isinstance(entry, dict):
+                    saved = entry
+        except (OSError, ValueError, TypeError):
+            saved = None
+        channel: Any = None
+        if saved is not None:
+            try:
+                channel = guild.get_channel(int(saved.get("channel_id") or 0))
+            except (TypeError, ValueError):
+                channel = None
+        voice_cog = self.bot.get_cog("Voice")
+        watchdog_task = getattr(voice_cog, "_watchdog_task", None) if voice_cog is not None else None
+        watchdog_ok = watchdog_task is not None and not watchdog_task.done()
         voice = guild.voice_client
+        connected = bool(voice and VoiceCog._voice_healthy(voice))
+        in_saved = bool(
+            isinstance(channel, VOICE_TYPES)
+            and VoiceCog._voice_healthy(voice, channel.id)
+        )
+        if channel is not None:
+            saved_detail = f"#{channel.name}"
+            saved_ok = isinstance(channel, VOICE_TYPES)
+        else:
+            saved_detail = "Saved channel missing" if saved is not None else "Not set — use /join"
+            saved_ok = False
+        current_detail = (
+            f"In voice: #{voice.channel.name}"
+            if connected and voice.channel is not None
+            else "Disconnected"
+        )
         return [
             ("Encryption (PyNaCl)", nacl_ok, "Installed" if nacl_ok else "Missing"),
             ("Voice protocol (davey)", davey_ok, "Installed" if davey_ok else "Missing"),
             ("Voice intents", intents_ok, "Enabled" if intents_ok else "Disabled"),
-            ("Saved channel", bool(saved), "Configured" if saved else "Not set — use /join"),
-            ("Connected now", bool(voice and voice.is_connected()), "In voice" if voice and voice.is_connected() else "Disconnected"),
+            ("Saved channel", saved_ok, saved_detail),
+            ("Connected now", connected, current_detail),
+            ("In saved channel", in_saved, "Connected to saved channel" if in_saved else "Not connected to saved channel"),
+            ("Auto-rejoin watchdog", watchdog_ok, "Running" if watchdog_ok else "Not running"),
         ]
 
     def _check_cogs(self, interaction: discord.Interaction) -> list[Check]:

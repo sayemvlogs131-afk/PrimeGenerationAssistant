@@ -19,7 +19,7 @@ Built with **Python 3.12+**, **discord.py 2.x**, and **SQLite (aiosqlite)**. Mod
 - **Levels & XP**: XP per message with cooldown, random XP range, rank, leaderboard, level-up announcements, role rewards, disable per-channel.
 - **Suggestions**: modal submission, upvote/downvote buttons, approve/deny/consider.
 - **Utility**: ping, help, botinfo, serverinfo, userinfo, avatar, roleinfo, channelinfo, uptime, invite, poll, embed, announce.
-- **Persistent Voice**: `/join` connects to your voice channel and stays until the PC shuts down; auto-rejoins after restarts. `/leave` and `/voice-status` included.
+- **Persistent Voice**: `/join` connects to your voice channel and stays until the PC shuts down; automatically rejoins after restarts, kicks, moves, or network/gateway outages. `/leave`, `/voice-status`, and `/voice-reconnect` included.
 - **Embed Style**: the main message is rendered large; supporting details stay small in fields and footer.
 - **Self-Tests**: `/test` (owner only) runs safe checks on bot health, database, commands, embeds, permissions, voice, and cogs.
 - **Server Management**: `/setup` guided menu, `/config view/reset`, per-feature config commands, `/serverstats`, `/backup-db`.
@@ -127,10 +127,11 @@ If you ever see duplicates:
 ## Persistent Voice Presence (`/join`)
 
 1. Join any voice channel in ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ.
-2. Run `/join` (owner/admin only). The bot connects to **your current channel**.
+2. Run `/join` (owner/admin only). The bot connects to **your current channel** and saves it as its home channel.
 3. It **never leaves on its own** — no idle timer. It stays until this PC turns off, or until you run `/leave`.
-4. If the bot is disconnected or the PC restarts, it **automatically rejoins** the saved channel when it comes back.
-5. `/voice-status` shows the saved channel and live connection state.
+4. Auto-rejoin is continuous: a background watchdog checks the connection every 10 seconds, retries with backoff, and reconnects after disconnects, moderator kicks, channel moves, PC sleep, restarts, or Discord network/gateway outages (including when Discord invalidates the gateway session).
+5. `/voice-status` shows the saved channel, live connection health, voice ping, reconnect attempts and any last error.
+6. `/voice-reconnect` forces a fresh reconnect to the saved channel if you ever want to reset it manually. `/leave` disconnects and turns auto-rejoin off.
 
 Requires `PyNaCl` and `davey` (both are in `requirements.txt`; the starter installs them automatically). The saved channel is stored locally in `data/voice_state.json` (excluded from Git).
 
