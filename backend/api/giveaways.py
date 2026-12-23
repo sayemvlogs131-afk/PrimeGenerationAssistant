@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import logging
 import random
 from datetime import UTC, datetime
 from typing import Any
@@ -12,6 +14,7 @@ from backend.utils.rest_helpers import TEXT_CHANNEL_TYPES, get_channel_from_guil
 from utils.helpers import parse_duration
 
 router = APIRouter(prefix="/giveaways", tags=["giveaways"])
+log = logging.getLogger("prime-control")
 
 GIVEAWAY_BUTTON = {
     "type": 1,
@@ -51,17 +54,22 @@ def _active_embed(row: Any) -> dict[str, Any]:
             f"**Winners:** {row['winners_count']}\n"
             f"**Ends:** <t:{ts}:R> (<t:{ts}:F>)\n"
             f"**Hosted by:** <@{row['host_id']}>\n\n"
-            "Click the button below to enter!"
+            "Click the button below or react 🎉 to enter!\n"
+            "Entries made while the bot is offline are counted automatically when it reconnects."
         ),
         "color": 0x2B2D7F,
         "footer": {"text": "ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ • Giveaway"},
     }
 
 
-def _ended_embed(row: Any, winner_ids: list[int]) -> dict[str, Any]:
+def _ended_embed(row: Any, winner_ids: list[int], entries_count: int | None = None) -> dict[str, Any]:
+    description = f"**Prize:** {row['prize']}\n"
+    if entries_count is not None:
+        description += f"**Entries:** {entries_count}\n"
+    description += f"**Hosted by:** <@{row['host_id']}>"
     return {
         "title": "🎉 Giveaway Ended",
-        "description": f"**Prize:** {row['prize']}\n**Hosted by:** <@{row['host_id']}>",
+        "description": description,
         "color": 0x2ECC71,
         "fields": [
             {
@@ -107,11 +115,88 @@ async def _entry_ids(request: Request, giveaway_id: int) -> list[int]:
     return [int(r["user_id"]) for r in rows]
 
 
-def _pick(users: list[int], count: int) -> list[int]:
-    if not users:
+def _pick(users: list[int], count: int, exclude: set[int] | None = None) -> list[int]:
+    pool = list(users)
+    if exclude:
+        remaining = [u for u in pool if u not in exclude]
+        if remaining:
+            pool = remaining
+    if not pool:
         return []
-    count = max(1, min(count, len(users)))
-    return random.sample(users, count)
+    count = max(1, min(count, len(pool)))
+    return random.sample(pool, count)
+
+
+def _winner_ids(row: Any) -> list[int]:
+    try:
+        raw = row["winner_ids"]
+    except (KeyError, IndexError, TypeError):
+        return []
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[int] = []
+    for value in data:
+        try:
+            out.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
+    """Import 🎉 reaction users into giveaway_entries (for entries while the bot was offline)."""
+    api = request.app.state.discord
+    db = request.app.state.db
+    giveaway_id = int(row["id"])
+    existing_rows = await db.fetchall(
+        "SELECT user_id FROM giveaway_entries WHERE giveaway_id=?", (giveaway_id,)
+    )
+    existing = {int(r["user_id"]) for r in existing_rows}
+    added = 0
+    after: str | None = None
+    for _ in range(100):
+        try:
+            users = await api.get_reaction_users(
+                int(row["channel_id"]),
+                int(row["message_id"]),
+                "🎉",
+                after=after,
+                limit=100,
+            )
+        except HTTPException:
+            break
+        if not isinstance(users, list) or not users:
+            break
+        for user in users:
+            if not isinstance(user, dict) or user.get("bot"):
+                continue
+            try:
+                uid = int(user.get("id"))
+            except (TypeError, ValueError):
+                continue
+            if uid in existing:
+                continue
+            existing.add(uid)
+            await db.execute(
+                "INSERT OR IGNORE INTO giveaway_entries (giveaway_id, user_id, source, entered_at) "
+                "VALUES (?, ?, 'reaction', ?)",
+                (giveaway_id, uid, datetime.now(UTC).isoformat()),
+            )
+            added += 1
+        if len(users) < 100:
+            break
+        last = users[-1]
+        last_id = last.get("id") if isinstance(last, dict) else None
+        if not last_id or str(last_id) == str(after):
+            break
+        after = str(last_id)
+    return added
 
 
 @router.get("/{guild_id}")
@@ -178,6 +263,12 @@ async def create_giveaway(
         except Exception:
             pass
         raise
+    reaction_added = False
+    try:
+        await request.app.state.discord.add_reaction(channel_id, int(msg["id"]), "🎉")
+        reaction_added = True
+    except HTTPException:
+        log.warning("Could not add giveaway entry reaction to message %s", msg.get("id"))
     return {
         "ok": True,
         "id": int(cur.lastrowid),
@@ -185,6 +276,7 @@ async def create_giveaway(
         "channel_id": str(channel_id),
         "channel_name": channel.get("name"),
         "ends_at": ends_at.isoformat(),
+        "reaction_added": reaction_added,
     }
 
 
@@ -199,15 +291,20 @@ async def end_giveaway(
     row = await _get_giveaway(request, guild_id, giveaway_id)
     if int(row["ended"] or 0) == 1:
         raise HTTPException(status_code=400, detail="Giveaway has already ended")
+    recovered = await _reconcile_reaction_entries(request, row)
     entries = await _entry_ids(request, giveaway_id)
     winners = _pick(entries, int(row["winners_count"]))
-    await request.app.state.db.execute("UPDATE giveaways SET ended=1 WHERE id=?", (giveaway_id,))
+    ended_at = datetime.now(UTC).isoformat()
+    await request.app.state.db.execute(
+        "UPDATE giveaways SET ended=1, ended_at=?, winner_ids=? WHERE id=?",
+        (ended_at, json.dumps(winners), giveaway_id),
+    )
     api = request.app.state.discord
     message_updated = False
     announcement_sent = False
     try:
         await api.edit_message(int(row["channel_id"]), int(row["message_id"]), {
-            "embeds": [_ended_embed(row, winners)],
+            "embeds": [_ended_embed(row, winners, len(entries))],
             "components": [],
         })
         message_updated = True
@@ -216,7 +313,7 @@ async def end_giveaway(
     try:
         if winners:
             await api.send_message(int(row["channel_id"]), {
-                "content": f"Congratulations {', '.join(f'<@{w}>' for w in winners)}! You won **{row['prize']}**!"
+                "content": f"Congratulations {', '.join(f'<@{w}>' for w in winners)}! You won **{row['prize']}**! ({len(entries)} entries)"
             })
         else:
             await api.send_message(int(row["channel_id"]), {
@@ -234,6 +331,7 @@ async def end_giveaway(
         "status": "ended",
         "winners": [str(w) for w in winners],
         "entries_count": len(entries),
+        "recovered_entries": recovered,
         "message_updated": message_updated,
         "announcement_sent": announcement_sent,
     }
@@ -258,7 +356,12 @@ async def reroll_giveaway(
     except Exception:
         count = 1
     count = max(1, min(count, int(row["winners_count"]), len(entries)))
-    winners = _pick(entries, count)
+    previous = set(_winner_ids(row))
+    winners = _pick(entries, count, exclude=previous)
+    await request.app.state.db.execute(
+        "UPDATE giveaways SET winner_ids=? WHERE id=?",
+        (json.dumps(winners), giveaway_id),
+    )
     api = request.app.state.discord
     announcement_sent = False
     try:

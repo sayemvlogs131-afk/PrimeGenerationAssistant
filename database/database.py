@@ -116,13 +116,17 @@ SCHEMA_STATEMENTS = [
         winners_count INTEGER NOT NULL,
         ends_at TEXT NOT NULL,
         ended INTEGER DEFAULT 0,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        winner_ids TEXT,
+        ended_at TEXT
     )
     """,
     """
     CREATE TABLE IF NOT EXISTS giveaway_entries (
         giveaway_id INTEGER NOT NULL,
         user_id INTEGER NOT NULL,
+        source TEXT DEFAULT 'button',
+        entered_at TEXT,
         PRIMARY KEY(giveaway_id, user_id)
     )
     """,
@@ -265,7 +269,15 @@ MIGRATION_COLUMNS: dict[str, dict[str, str]] = {
         "raid_protection_enabled": "INTEGER DEFAULT 0",
         "created_at": "TEXT",
         "updated_at": "TEXT",
-    }
+    },
+    "giveaways": {
+        "winner_ids": "TEXT",
+        "ended_at": "TEXT",
+    },
+    "giveaway_entries": {
+        "source": "TEXT DEFAULT 'button'",
+        "entered_at": "TEXT",
+    },
 }
 
 

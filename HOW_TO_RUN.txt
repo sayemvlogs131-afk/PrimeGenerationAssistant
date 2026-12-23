@@ -4,6 +4,7 @@ How to use (Prime Generation Assistant)
 START (background, recommended)
 - Double-click: START_BOT.bat
 - Bot runs in background. Logs go to logs\bot.log
+- Discord desktop app is NOT required — the bot is its own Python process.
 
 START (console window, for debugging)
 - Double-click: START_BOT_CONSOLE.bat
@@ -18,7 +19,9 @@ RESTART
 WATCHDOG (KEEPS BOT ALIVE)
 - Double-click: INSTALL_WATCHDOG.bat (once)
 - Checks every 2 minutes and restarts the bot automatically if it crashes.
+- Also checks a heartbeat written every 15s; a hung process is restarted too.
 - Works together with auto-start; no duplicate bots.
+- Closing Discord desktop does not affect the bot.
 
 AUTO-START WHEN YOU LOG INTO WINDOWS
 - Double-click: INSTALL_AUTOSTART.bat
@@ -49,6 +52,17 @@ JOIN VOICE AND STAY THERE
 - /voice-status shows the saved channel and live health.
 - /voice-reconnect forces a fresh reconnect to the saved channel.
 - /leave disconnects and turns auto-rejoin off. Owner/admin only.
+
+GIVEAWAYS (OFFLINE-PROOF ENTRIES)
+- /giveaway create posts a message with an Enter Giveaway button AND a 🎉 reaction.
+- Members can click the button or react 🎉 to enter (one entry per member).
+- If anyone reacts while the bot is offline, the reactions stay on the message.
+  When the bot comes back online it recounts them automatically and officially
+  counts those entries before winners are drawn (even if the timer already ended).
+- /giveaway sync <message_id> recounts reactions manually.
+- /giveaway end recounts reactions first, then picks winners.
+- /giveaway list shows entry counts; /giveaway reroll skips previous winners when possible.
+- Works whether giveaways were created in Discord or from PRIME CONTROL.
 
 CLOUD DATABASE (data not on your PC)
 - Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to .env (free at dashboard.turso.dev).

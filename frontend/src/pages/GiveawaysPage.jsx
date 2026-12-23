@@ -397,7 +397,7 @@ export default function GiveawaysPage({ guildId }) {
               <div>
                 <h3>Create Giveaway</h3>
                 <p className="muted tiny">
-                  Posts a real giveaway message with an <b>Enter Giveaway</b> button.
+                  Posts a real giveaway message with an <b>Enter Giveaway</b> button and a 🎉 reaction entry option.
                 </p>
               </div>
               <span className="card-icon">
@@ -460,7 +460,7 @@ export default function GiveawaysPage({ guildId }) {
             <ul className="info-list">
               <li>
                 <Users size={15} />
-                <span>Members click the <b>Enter Giveaway</b> button on the posted message; the bot stores entries in the shared database.</span>
+                <span>Members click the <b>Enter Giveaway</b> button or react 🎉; entries go into the shared database. Reactions added while the bot is offline are counted automatically when it reconnects.</span>
               </li>
               <li>
                 <Clock size={15} />
@@ -468,7 +468,7 @@ export default function GiveawaysPage({ guildId }) {
               </li>
               <li>
                 <Trophy size={15} />
-                <span>Winners are picked from stored entries. Use <b>Reroll</b> after a giveaway ends to pick new winners.</span>
+                <span>Winners are picked from stored entries after reactions are reconciled. Use <b>Reroll</b> after a giveaway ends to pick new winners (previous winners are skipped when possible).</span>
               </li>
               <li>
                 <Trash2 size={15} />

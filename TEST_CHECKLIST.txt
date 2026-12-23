@@ -83,10 +83,15 @@ REACTION ROLES
 [ ] Works after bot restart
 
 GIVEAWAYS
-[ ] /giveaway create posts giveaway
+[ ] /giveaway create posts giveaway with button + 🎉 reaction
 [ ] Entry button records entry (no duplicates)
-[ ] /giveaway end selects winner
-[ ] /giveaway reroll works
+[ ] Reacting 🎉 records entry; removing it removes reaction entry only
+[ ] If bot is offline while members react, entries count automatically on reconnect
+[ ] Giveaway that expires while bot is offline ends after reconnecting and counts offline reactions
+[ ] /giveaway sync recounts reactions
+[ ] /giveaway end selects winner and updates message
+[ ] /giveaway reroll works and skips previous winner when possible
+[ ] /giveaway list shows entry counts
 [ ] Active giveaway recovers after restart
 
 LEVELS

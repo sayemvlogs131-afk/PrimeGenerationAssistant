@@ -218,6 +218,25 @@ class DiscordREST:
             headers=self._bot_headers(),
         )
 
+    async def get_reaction_users(
+        self,
+        channel_id: int,
+        message_id: int,
+        emoji: str,
+        after: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        from urllib.parse import quote
+        params: dict[str, Any] = {"limit": max(1, min(100, limit))}
+        if after:
+            params["after"] = str(after)
+        return await self._request(
+            "GET",
+            f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}/reactions/{quote(emoji)}",
+            headers=self._bot_headers(),
+            params=params,
+        )
+
     async def patch_guild(self, guild_id: int, payload: dict[str, Any], reason: str | None = None) -> dict[str, Any]:
         headers = self._bot_headers()
         if reason:

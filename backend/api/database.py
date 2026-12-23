@@ -34,7 +34,7 @@ ID_GUILD_TABLES: dict[str, list[str]] = {
     "warnings": ["id", "guild_id", "user_id", "moderator_id", "reason", "created_at", "active"],
     "mod_cases": ["id", "guild_id", "user_id", "moderator_id", "action", "reason", "created_at", "extra"],
     "tickets": ["id", "guild_id", "channel_id", "owner_id", "ticket_number", "status", "claimed_by", "created_at", "closed_at", "topic"],
-    "giveaways": ["id", "guild_id", "channel_id", "message_id", "host_id", "prize", "winners_count", "ends_at", "ended", "created_at"],
+    "giveaways": ["id", "guild_id", "channel_id", "message_id", "host_id", "prize", "winners_count", "ends_at", "ended", "created_at", "winner_ids", "ended_at"],
     "levels": ["guild_id", "user_id", "xp", "level", "last_xp_at"],
     "suggestions": ["id", "guild_id", "channel_id", "message_id", "author_id", "content", "status", "reason", "created_at", "reviewed_by", "reviewed_at"],
     "reaction_roles": ["id", "guild_id", "channel_id", "message_id", "role_id", "emoji", "label", "style", "mode", "custom_id"],
@@ -49,7 +49,7 @@ CHILD_TABLES: dict[str, tuple[str, str, list[str]]] = {
     "giveaway_entries": (
         "SELECT guild_id FROM giveaways WHERE id = giveaway_entries.giveaway_id",
         "giveaway_id",
-        ["giveaway_id", "user_id"],
+        ["giveaway_id", "user_id", "source", "entered_at"],
     ),
     "suggestion_votes": (
         "SELECT guild_id FROM suggestions WHERE id = suggestion_votes.suggestion_id",

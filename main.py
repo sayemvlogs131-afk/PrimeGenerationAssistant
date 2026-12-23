@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 import os
 import traceback
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
 import discord
 from discord import app_commands
@@ -20,6 +24,9 @@ logging.basicConfig(
     format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",
 )
 log = logging.getLogger("prime-bot")
+
+HEARTBEAT_PATH = Path(__file__).resolve().parent / "logs" / "bot_heartbeat.txt"
+HEARTBEAT_INTERVAL = 15.0
 
 
 COG_MODULES = [
@@ -77,6 +84,41 @@ class PrimeBot(commands.Bot):
         self.start_time = datetime.now(UTC)
         self.settings = settings
         self._synced = False
+        self._heartbeat_task: asyncio.Task[Any] | None = None
+
+    def _write_heartbeat(self) -> None:
+        ws = getattr(self, "ws", None)
+        latency: float | None = None
+        if self.is_ready():
+            try:
+                raw_latency = float(self.latency)
+                if math.isfinite(raw_latency):
+                    latency = round(raw_latency, 3)
+            except Exception:
+                latency = None
+        payload = {
+            "time": datetime.now(UTC).isoformat(),
+            "pid": os.getpid(),
+            "ready": self.is_ready(),
+            "closed": self.is_closed(),
+            "gateway_open": bool(getattr(ws, "open", False)),
+            "latency": latency,
+        }
+        HEARTBEAT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temp = HEARTBEAT_PATH.with_name(HEARTBEAT_PATH.name + ".tmp")
+        temp.write_text(json.dumps(payload), encoding="utf-8")
+        temp.replace(HEARTBEAT_PATH)
+
+    async def _heartbeat_loop(self) -> None:
+        try:
+            while True:
+                try:
+                    self._write_heartbeat()
+                except Exception:
+                    log.debug("Heartbeat write failed", exc_info=True)
+                await asyncio.sleep(HEARTBEAT_INTERVAL)
+        except asyncio.CancelledError:
+            return
 
     async def setup_hook(self) -> None:
         await self.db.init()
@@ -84,6 +126,7 @@ class PrimeBot(commands.Bot):
             log.info("Database connected to cloud: %s", settings.turso_url)
         else:
             log.info("Database initialized at %s", settings.database_path)
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="bot-heartbeat")
 
         for ext in COG_MODULES:
             try:
@@ -130,6 +173,9 @@ class PrimeBot(commands.Bot):
 
     async def close(self) -> None:
         log.info("Shutting down bot...")
+        if self._heartbeat_task is not None:
+            self._heartbeat_task.cancel()
+            self._heartbeat_task = None
         try:
             await self.db.close()
         finally:

@@ -15,11 +15,11 @@ Built with **Python 3.12+**, **discord.py 2.x**, and **SQLite (aiosqlite)**. Mod
 - **Logging**: joins/leaves, edits/deletes, bans/unbans, timeouts, nick/role changes, channel/role create/update/delete, voice joins/leaves, ticket/mod actions.
 - **Autoroles**: auto-assign roles on join (everyone/humans/bots), hierarchy checks.
 - **Reaction/Button Roles**: button & select-menu panels, toggle behavior, persistent after restart.
-- **Giveaways**: create/end/reroll/cancel/list, button entry, persistent, auto-end recovery after restart.
+- **Giveaways**: create/end/reroll/cancel/list, persistent button **and 🎉 reaction** entry, automatic offline-entry reconciliation on reconnect, auto-end recovery after restarts/outages, `/giveaway sync`.
 - **Levels & XP**: XP per message with cooldown, random XP range, rank, leaderboard, level-up announcements, role rewards, disable per-channel.
 - **Suggestions**: modal submission, upvote/downvote buttons, approve/deny/consider.
 - **Utility**: ping, help, botinfo, serverinfo, userinfo, avatar, roleinfo, channelinfo, uptime, invite, poll, embed, announce.
-- **Persistent Voice**: `/join` connects to your voice channel and stays until the PC shuts down; automatically rejoins after restarts, kicks, moves, or network/gateway outages. `/leave`, `/voice-status`, and `/voice-reconnect` included.
+- **Persistent Voice**: `/join` connects to your voice channel and stays until the PC shuts down; automatically rejoins after restarts, kicks, moves, or network/gateway outages. `/leave`, `/voice-status`, and `/voice-reconnect` included. Runs independently of the Discord desktop app.
 - **Embed Style**: the main message is rendered large; supporting details stay small in fields and footer.
 - **Self-Tests**: `/test` (owner only) runs safe checks on bot health, database, commands, embeds, permissions, voice, and cogs.
 - **Server Management**: `/setup` guided menu, `/config view/reset`, per-feature config commands, `/serverstats`, `/backup-db`.
@@ -91,7 +91,9 @@ PrimeGenerationAssistant/
 ### Always-alive watchdog
 - Double-click `INSTALL_WATCHDOG.bat` (once).  
   A second Scheduled Task (`PrimeGenerationAssistantWatchdog`) checks every 2 minutes and silently restarts the bot if its process ever dies — no manual action needed.
+- The bot also writes a heartbeat every 15 seconds (`logs\bot_heartbeat.txt`). If the Python process exists but is hung/unresponsive for ~2.5 minutes, the watchdog restarts it automatically.
 - The starter already refuses to launch a duplicate, so this is safe alongside auto-start.
+- The bot is a separate background Python process: **you do not need to open the Discord desktop app** for it to be online, handle VC, or run giveaways. Only this PC needs to be on and logged in.
 
 > The bot runs only while your PC is on and you are logged in.
 
@@ -134,6 +136,17 @@ If you ever see duplicates:
 6. `/voice-reconnect` forces a fresh reconnect to the saved channel if you ever want to reset it manually. `/leave` disconnects and turns auto-rejoin off.
 
 Requires `PyNaCl` and `davey` (both are in `requirements.txt`; the starter installs them automatically). The saved channel is stored locally in `data/voice_state.json` (excluded from Git).
+
+---
+
+## Giveaways (Button + Reaction Entries)
+
+1. Create with `/giveaway create` (or from PRIME CONTROL). Every giveaway message has an **Enter Giveaway** button **and** a 🎉 reaction on it.
+2. Members can enter by clicking the button or reacting 🎉 — both record one entry per member (duplicates are ignored).
+3. **Offline safety:** Discord does not deliver button clicks while the bot is offline, but reactions stay on the message. When the bot reconnects (or restarts, or resumes after an outage), it re-reads reactions on all active giveaways and adds every missed entry before drawing winners. A sync notice is posted in the giveaway channel when new offline entries are counted.
+4. Expired giveaways are reconciled **before** winners are picked, so entries made while the bot was offline are officially counted. Transient Discord/network errors defer ending and retry automatically with backoff.
+5. `/giveaway sync <message_id>` forces a manual reaction recount. `/giveaway end` also reconciles first. `/giveaway reroll` skips previous winners when other entries are available. `/giveaway list` shows entry counts.
+6. While online, a periodic safety recount runs every 5 minutes and reaction add/remove events are tracked live (removing a reaction removes only a reaction-based entry, never a button entry).
 
 ---
 

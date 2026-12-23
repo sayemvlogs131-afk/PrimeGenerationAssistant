@@ -132,11 +132,12 @@ class HelpView(discord.ui.View):
                 "`/reactionrole remove` / `delete` / `list`",
             ]),
             "giveaways": ("🎉 Giveaways", [
-                "`/giveaway create` — Create a giveaway",
-                "`/giveaway end` — End a giveaway early",
-                "`/giveaway reroll` — Reroll a winner",
+                "`/giveaway create` — Create a giveaway (button **or** 🎉 reaction entry)",
+                "`/giveaway end` — End a giveaway early (recounts reactions first)",
+                "`/giveaway sync` — Recount reactions & recover entries made while offline",
+                "`/giveaway reroll` — Reroll a winner (skips previous winners when possible)",
                 "`/giveaway cancel` — Cancel a giveaway",
-                "`/giveaway list` — List active giveaways",
+                "`/giveaway list` — List active giveaways with entry counts",
             ]),
             "levels": ("🏆 Levels & XP", [
                 "`/rank` — View your rank",

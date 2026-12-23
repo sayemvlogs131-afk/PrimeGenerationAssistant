@@ -21,7 +21,7 @@ Private owner-only web dashboard for **ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ �
 | Reaction Roles | Role panels and button/emoji mappings |
 | Tickets | Ticket panels, settings, transcript view/handling |
 | Suggestions | Suggestion list, status changes, owner approve/deny/delete, vote counts |
-| Giveaways | Create/end/reroll giveaways, entries overview |
+| Giveaways | Create/end/reroll giveaways, entries overview; posts button + 🎉 reaction, and end/reroll reconciles reaction entries (offline entries counted) |
 | Settings | Guild-scoped bot settings (welcome/farewell, logs, modules, etc.) |
 | Bot Config | Runtime connection status, application profile, global slash commands list |
 | Database | DB stats, create/download backups, JSON export, JSON import (merge/replace with typed confirmation) |
