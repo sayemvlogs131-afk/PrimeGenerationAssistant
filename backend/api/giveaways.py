@@ -149,17 +149,55 @@ def _winner_ids(row: Any) -> list[int]:
     return out
 
 
+async def _eligible_reaction_user(api: Any, guild_id: int, user_id: int, giveaway_id: int) -> bool:
+    """Reaction users only count if they are still a (non-bot) member of the guild."""
+    try:
+        member = await api.get_member(guild_id, user_id)
+    except HTTPException as exc:
+        if getattr(exc, "status_code", 0) == 404:
+            return False
+        log.warning(
+            "Could not verify giveaway %s entrant %s (HTTP %s).",
+            giveaway_id,
+            user_id,
+            getattr(exc, "status_code", 0),
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Could not verify giveaway entries with Discord. Please try again.",
+        ) from exc
+    except Exception as exc:
+        log.warning("Network error verifying giveaway %s entrant %s: %s", giveaway_id, user_id, exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Could not verify giveaway entries with Discord. Please try again.",
+        ) from exc
+    if isinstance(member, dict):
+        user = member.get("user") if isinstance(member.get("user"), dict) else member
+        if user.get("bot"):
+            return False
+    return True
+
+
 async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
     """Import 🎉 reaction users into giveaway_entries (for entries while the bot was offline)."""
     api = request.app.state.discord
     db = request.app.state.db
     giveaway_id = int(row["id"])
+    guild_id = int(row["guild_id"])
     existing_rows = await db.fetchall(
         "SELECT user_id FROM giveaway_entries WHERE giveaway_id=?", (giveaway_id,)
     )
     existing = {int(r["user_id"]) for r in existing_rows}
+    reaction_rows = await db.fetchall(
+        "SELECT user_id FROM giveaway_entries WHERE giveaway_id=? AND source='reaction'",
+        (giveaway_id,),
+    )
+    reaction_entries = {int(r["user_id"]) for r in reaction_rows}
     added = 0
     after: str | None = None
+    complete_read = True
+    reactor_ids: set[int] = set()
     for _ in range(100):
         try:
             users = await api.get_reaction_users(
@@ -169,8 +207,26 @@ async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
                 after=after,
                 limit=100,
             )
-        except HTTPException:
-            break
+        except HTTPException as exc:
+            status = getattr(exc, "status_code", 0)
+            if status in (403, 404):
+                complete_read = False
+                log.warning(
+                    "Could not read reactions for giveaway %s (HTTP %s); using stored entries.",
+                    giveaway_id,
+                    status,
+                )
+                break
+            raise HTTPException(
+                status_code=502,
+                detail="Could not read giveaway reactions from Discord. Please try again.",
+            ) from exc
+        except Exception as exc:
+            log.warning("Network error reading giveaway reactions for %s: %s", giveaway_id, exc)
+            raise HTTPException(
+                status_code=502,
+                detail="Could not read giveaway reactions from Discord. Please try again.",
+            ) from exc
         if not isinstance(users, list) or not users:
             break
         for user in users:
@@ -180,7 +236,10 @@ async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
                 uid = int(user.get("id"))
             except (TypeError, ValueError):
                 continue
+            reactor_ids.add(uid)
             if uid in existing:
+                continue
+            if not await _eligible_reaction_user(api, guild_id, uid, giveaway_id):
                 continue
             existing.add(uid)
             await db.execute(
@@ -196,6 +255,18 @@ async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
         if not last_id or str(last_id) == str(after):
             break
         after = str(last_id)
+
+    if complete_read:
+        # Reaction entries are backed by the reaction: if someone removed their
+        # reaction while the bot was offline, drop the stale reaction-sourced
+        # entry. Button entries are durable and never pruned here.
+        for uid in sorted(reaction_entries - reactor_ids):
+            cur = await db.execute(
+                "DELETE FROM giveaway_entries WHERE giveaway_id=? AND user_id=? AND source='reaction'",
+                (giveaway_id, uid),
+            )
+            if getattr(cur, "rowcount", 1) > 0:
+                existing.discard(uid)
     return added
 
 
@@ -267,8 +338,8 @@ async def create_giveaway(
     try:
         await request.app.state.discord.add_reaction(channel_id, int(msg["id"]), "🎉")
         reaction_added = True
-    except HTTPException:
-        log.warning("Could not add giveaway entry reaction to message %s", msg.get("id"))
+    except Exception as exc:
+        log.warning("Could not add giveaway entry reaction to message %s: %s", msg.get("id"), exc)
     return {
         "ok": True,
         "id": int(cur.lastrowid),
@@ -295,10 +366,12 @@ async def end_giveaway(
     entries = await _entry_ids(request, giveaway_id)
     winners = _pick(entries, int(row["winners_count"]))
     ended_at = datetime.now(UTC).isoformat()
-    await request.app.state.db.execute(
-        "UPDATE giveaways SET ended=1, ended_at=?, winner_ids=? WHERE id=?",
+    cur = await request.app.state.db.execute(
+        "UPDATE giveaways SET ended=1, ended_at=?, winner_ids=? WHERE id=? AND ended=0",
         (ended_at, json.dumps(winners), giveaway_id),
     )
+    if getattr(cur, "rowcount", 1) == 0:
+        raise HTTPException(status_code=409, detail="Giveaway was already ended by another process.")
     api = request.app.state.discord
     message_updated = False
     announcement_sent = False
@@ -308,8 +381,8 @@ async def end_giveaway(
             "components": [],
         })
         message_updated = True
-    except HTTPException:
-        pass
+    except Exception as exc:
+        log.warning("Could not update ended giveaway %s message: %s", giveaway_id, exc)
     try:
         if winners:
             await api.send_message(int(row["channel_id"]), {
@@ -324,8 +397,8 @@ async def end_giveaway(
                 }]
             })
         announcement_sent = True
-    except HTTPException:
-        pass
+    except Exception as exc:
+        log.warning("Could not announce ended giveaway %s: %s", giveaway_id, exc)
     return {
         "ok": True,
         "status": "ended",
@@ -348,6 +421,8 @@ async def reroll_giveaway(
 ):
     payload = payload or {}
     row = await _get_giveaway(request, guild_id, giveaway_id)
+    if int(row["ended"] or 0) != 1:
+        raise HTTPException(status_code=400, detail="End the giveaway before rerolling winners")
     entries = await _entry_ids(request, giveaway_id)
     if not entries:
         raise HTTPException(status_code=400, detail="There are no entries to reroll")
@@ -363,6 +438,15 @@ async def reroll_giveaway(
         (json.dumps(winners), giveaway_id),
     )
     api = request.app.state.discord
+    message_updated = False
+    try:
+        await api.edit_message(int(row["channel_id"]), int(row["message_id"]), {
+            "embeds": [_ended_embed(row, winners, len(entries))],
+            "components": [],
+        })
+        message_updated = True
+    except Exception as exc:
+        log.warning("Could not update rerolled giveaway %s message: %s", giveaway_id, exc)
     announcement_sent = False
     try:
         await api.send_message(int(row["channel_id"]), {
@@ -372,11 +456,12 @@ async def reroll_giveaway(
             )
         })
         announcement_sent = True
-    except HTTPException:
-        pass
+    except Exception as exc:
+        log.warning("Could not announce rerolled giveaway %s: %s", giveaway_id, exc)
     return {
         "ok": True,
         "winners": [str(w) for w in winners],
+        "message_updated": message_updated,
         "announcement_sent": announcement_sent,
     }
 
@@ -404,8 +489,8 @@ async def cancel_giveaway(
             "components": [],
         })
         message_updated = True
-    except HTTPException:
-        pass
+    except Exception as exc:
+        log.warning("Could not mark cancelled giveaway %s message: %s", giveaway_id, exc)
     return {"ok": True, "message_updated": message_updated}
 
 

@@ -266,6 +266,8 @@ class Giveaways(commands.Cog):
         existing = {int(r["user_id"]) for r in rows}
         added = 0
         found_reaction = False
+        complete_read = True
+        reactor_ids: set[int] = set()
         bot_id = self.bot.user.id if self.bot.user else None
 
         for reaction in list(getattr(msg, "reactions", None) or []):
@@ -276,6 +278,7 @@ class Giveaways(commands.Cog):
                 async for user in reaction.users():
                     if user.id == bot_id or getattr(user, "bot", False):
                         continue
+                    reactor_ids.add(user.id)
                     if user.id in existing:
                         continue
                     if not await self._eligible_member(guild, user.id):
@@ -288,13 +291,16 @@ class Giveaways(commands.Cog):
                     )
                     added += 1
             except discord.NotFound:
+                complete_read = False
                 break
             except discord.Forbidden as exc:
+                complete_read = False
                 log.warning("Missing permission to read reactions for giveaway %s: %s", giveaway_id, exc)
                 break
             except discord.HTTPException as exc:
                 status = getattr(exc, "status", 0)
                 if status in (403, 404):
+                    complete_read = False
                     log.warning("Could not read reactions for giveaway %s (HTTP %s).", giveaway_id, status)
                     break
                 raise GiveawayTransientError(
@@ -306,6 +312,24 @@ class Giveaways(commands.Cog):
                 raise GiveawayTransientError(
                     f"Network error while reading giveaway reactions: {type(exc).__name__}: {exc}"
                 ) from exc
+
+        if complete_read:
+            # Reaction entries are backed by the reaction itself: if someone
+            # removed their reaction while the bot was offline, prune the stale
+            # reaction-sourced entry during reconciliation. Button entries are
+            # durable and are never pruned here.
+            stale_rows = await self.bot.db.fetchall(
+                "SELECT user_id FROM giveaway_entries WHERE giveaway_id = ? AND source = ?",
+                (giveaway_id, ENTRY_SOURCE_REACTION),
+            )
+            stale_ids = [int(r["user_id"]) for r in stale_rows if int(r["user_id"]) not in reactor_ids]
+            for user_id in stale_ids:
+                cur = await self.bot.db.execute(
+                    "DELETE FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ? AND source = ?",
+                    (giveaway_id, user_id, ENTRY_SOURCE_REACTION),
+                )
+                if getattr(cur, "rowcount", 1) > 0:
+                    existing.discard(user_id)
 
         if not found_reaction and add_reaction_if_missing:
             try:
@@ -505,10 +529,25 @@ class Giveaways(commands.Cog):
 
         winners = await self._pick_winners(giveaway_id, int(row["winners_count"] or 1))
         ended_at = _utcnow().isoformat()
-        await self.bot.db.execute(
-            "UPDATE giveaways SET ended = 1, ended_at = ?, winner_ids = ? WHERE id = ?",
+        cur = await self.bot.db.execute(
+            "UPDATE giveaways SET ended = 1, ended_at = ?, winner_ids = ? WHERE id = ? AND ended = 0",
             (ended_at, json.dumps(winners), giveaway_id),
         )
+        if getattr(cur, "rowcount", 1) == 0:
+            # Another process (e.g. PRIME CONTROL) ended it first; do not
+            # overwrite its winners or post a second announcement.
+            fresh = await self.bot.db.fetchone("SELECT * FROM giveaways WHERE id = ?", (giveaway_id,))
+            if not fresh:
+                return None
+            return SyncOutcome(
+                giveaway_id=giveaway_id,
+                guild_id=guild_id,
+                channel_id=channel_id,
+                total=await self._entry_count(giveaway_id),
+                ended=True,
+                winners=_parse_winner_ids(fresh),
+                message_found=msg is not None,
+            )
 
         if msg is not None:
             try:
@@ -658,7 +697,18 @@ class Giveaways(commands.Cog):
                 continue
             try:
                 outcome = await self.end_giveaway_by_id(giveaway_id, trigger="deadline")
-                if outcome is not None and outcome.ended:
+                if outcome is None:
+                    still_active = await self.bot.db.fetchone(
+                        "SELECT 1 FROM giveaways WHERE id = ? AND ended = 0",
+                        (giveaway_id,),
+                    )
+                    if still_active:
+                        # e.g. the guild is unavailable: back off instead of
+                        # retrying (and logging) every couple of seconds.
+                        self._note_retry(giveaway_id, RuntimeError("guild or channel unavailable"))
+                    else:
+                        self._clear_retry(giveaway_id)
+                elif outcome.ended:
                     self._clear_retry(giveaway_id)
             except GiveawayTransientError as exc:
                 self._note_retry(giveaway_id, exc)
@@ -898,6 +948,13 @@ class Giveaways(commands.Cog):
             )
         await interaction.response.defer(ephemeral=True, thinking=True)
         giveaway_id = int(row["id"])
+        # Make the manual end durable: moving the deadline to now ensures the
+        # maintenance loop retries if Discord is unreachable on this attempt
+        # (and finishes the end after a restart if the bot crashes here).
+        await self.bot.db.execute(
+            "UPDATE giveaways SET ends_at = ? WHERE id = ? AND ended = 0",
+            (_utcnow().isoformat(), giveaway_id),
+        )
         try:
             outcome = await self.end_giveaway_by_id(giveaway_id, trigger="manual")
         except GiveawayTransientError as exc:
@@ -1033,7 +1090,9 @@ class Giveaways(commands.Cog):
                     embed = warning_embed("Giveaway Still Active", "End the giveaway first, then reroll a winner.")
                 else:
                     previous = set(_parse_winner_ids(row))
-                    winners = await self._pick_winners(giveaway_id, 1, exclude=previous)
+                    winners = await self._pick_winners(
+                        giveaway_id, max(1, int(row["winners_count"] or 1)), exclude=previous
+                    )
                     if not winners:
                         embed = warning_embed("No Entries", "There are no entries to reroll.")
                     else:
@@ -1053,16 +1112,17 @@ class Giveaways(commands.Cog):
                                     await msg.edit(embed=self._ended_embed(row, winners, total), view=None)
                             except Exception:
                                 log.warning("Could not update giveaway message on reroll for %s", giveaway_id)
+                        mentions = ", ".join(f"<@{w}>" for w in winners)
                         if channel is not None and hasattr(channel, "send"):
                             try:
                                 await channel.send(
-                                    f"🎉 **Reroll winner:** {', '.join(f'<@{w}>' for w in winners)} for **{row['prize']}**! ({total} entries)"
+                                    f"🎉 **Reroll winner{'s' if len(winners) > 1 else ''}:** {mentions} for **{row['prize']}**! ({total} entries)"
                                 )
                             except Exception:
                                 log.warning("Could not announce giveaway reroll for %s", giveaway_id)
                         embed = success_embed(
-                            "Reroll Winner",
-                            f"New winner: {', '.join(f'<@{w}>' for w in winners)} for **{row['prize']}**!",
+                            "Reroll Winners" if len(winners) > 1 else "Reroll Winner",
+                            f"New winner{'s' if len(winners) > 1 else ''}: {mentions} for **{row['prize']}**!",
                         )
         except Exception:
             log.exception("Giveaway reroll failed for %s", giveaway_id)

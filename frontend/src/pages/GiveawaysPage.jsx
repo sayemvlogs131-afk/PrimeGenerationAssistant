@@ -289,7 +289,7 @@ export default function GiveawaysPage({ guildId }) {
           </div>
           {giveaways.length === 0 ? (
             <Empty icon={Gift} title="No giveaways yet">
-              Start a giveaway from the Create Giveaway tab. The bot handles the entry button.
+              Start a giveaway from the Create Giveaway tab. Members can enter with the button or by reacting 🎉.
             </Empty>
           ) : (
             <div className="table-wrap">
@@ -350,7 +350,7 @@ export default function GiveawaysPage({ guildId }) {
                             >
                               <Eye size={13} /> Entries
                             </button>
-                            {active && (
+                            {!g.ended && (
                               <button
                                 type="button"
                                 className="btn ghost small"
@@ -360,7 +360,7 @@ export default function GiveawaysPage({ guildId }) {
                                 <Trophy size={13} /> {busy === `end:${g.id}` ? "Ending…" : "End now"}
                               </button>
                             )}
-                            {!active && (
+                            {Number(g.ended) === 1 && (
                               <button
                                 type="button"
                                 className="btn ghost small"
@@ -490,7 +490,7 @@ export default function GiveawaysPage({ guildId }) {
         footer={
           <div className="row wrap">
             {entriesModal?.giveawayInfo &&
-              entriesModal.giveawayInfo.effective_status === "active" && (
+              Number(entriesModal.giveawayInfo.ended) !== 1 && (
                 <button
                   type="button"
                   className="btn primary small"
@@ -526,7 +526,7 @@ export default function GiveawaysPage({ guildId }) {
             </div>
             {entriesModal.entries.length === 0 ? (
               <Empty icon={Users} title="No entries yet">
-                Members who click the giveaway button will appear here.
+                Members who click the giveaway button or react 🎉 will appear here.
               </Empty>
             ) : (
               <div className="chip-list">
