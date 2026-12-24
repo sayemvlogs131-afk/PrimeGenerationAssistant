@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "1.1.0",
+      "date": "2026-12-24",
+      "title": "Improved Section Added",
+      "summary": "Update notes now include an Improved section, alongside Added, Fixed, and Changed.",
+      "added": [
+        "Support for an `improved` list in `CHANGELOG.json` and a new **Improved** section in update embeds."
+      ],
+      "improved": [
+        "Update notes are easier to read with separate sections for Added, Improved, Fixed, and Changed."
+      ]
+    },
+    {
       "version": "1.0.0",
       "date": "2026-12-24",
       "title": "Automatic Update Announcements",

@@ -35,7 +35,7 @@ AUTOMATIC UPDATE ANNOUNCEMENTS
 [ ] /updates latest previews the newest CHANGELOG.json entry as an embed
 [ ] /updates status shows channel, latest version, and last announced version
 [ ] Adding a new top entry to CHANGELOG.json + restarting auto-posts it once (no duplicate on next restart)
-[ ] Update embed shows Added / Fixed / Changed sections and pings nobody
+[ ] Update embed shows Added / Improved / Fixed / Changed sections and pings nobody
 [ ] /updates disable clears the channel and stops announcements
 
 MODERATION

@@ -36,8 +36,9 @@ class Release:
     title: str = ""
     summary: str = ""
     added: tuple[str, ...] = ()
-    changed: tuple[str, ...] = ()
+    improved: tuple[str, ...] = ()
     fixed: tuple[str, ...] = ()
+    changed: tuple[str, ...] = ()
 
 
 def _clean_text(value: Any, limit: int = 300) -> str:
@@ -89,8 +90,9 @@ def _parse_releases(data: Any) -> list[Release]:
                 title=_clean_text(raw.get("title"), 120),
                 summary=_clean_text(raw.get("summary"), 500),
                 added=_clean_items(raw.get("added")),
-                changed=_clean_items(raw.get("changed")),
+                improved=_clean_items(raw.get("improved")),
                 fixed=_clean_items(raw.get("fixed")),
+                changed=_clean_items(raw.get("changed")),
             )
         )
     return releases
@@ -155,6 +157,7 @@ def build_update_embed(release: Release) -> discord.Embed:
     )
     for name, items in (
         ("✨ Added", release.added),
+        ("🚀 Improved", release.improved),
         ("🔧 Fixed", release.fixed),
         ("♻️ Changed", release.changed),
     ):

@@ -67,7 +67,7 @@ GIVEAWAYS (OFFLINE-PROOF ENTRIES)
 AUTOMATIC UPDATE ANNOUNCEMENTS
 - Run /updates channel and pick a channel (admin only). That is all the setup needed.
 - When the bot is updated, add a new release entry at the top of CHANGELOG.json
-  (unique version + added/fixed/changed lists), then restart/update the bot.
+  (unique version + added/improved/fixed/changed lists), then restart/update the bot.
 - On startup the bot posts unseen release notes as embeds automatically and only
   once per release. No mentions or pings, and no personal bot information.
 - /updates latest previews the latest notes; /updates status checks setup;
