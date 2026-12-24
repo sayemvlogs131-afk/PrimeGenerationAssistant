@@ -67,6 +67,10 @@ class Configuration(commands.Cog):
             f"Action: `{s.get('automod_action','warn')}` | Raid: {onoff(s.get('raid_protection_enabled'))}"
         ), inline=False)
         embed.add_field(name="Suggestions", value=f"Channel: {ch(s.get('suggest_channel_id'))}", inline=True)
+        embed.add_field(name="Updates", value=(
+            f"Channel: {ch(s.get('update_channel_id'))}\n"
+            f"Last announced: `{s.get('update_last_version') or 'Not yet'}`"
+        ), inline=True)
         embed.set_thumbnail(url=g.icon.url if g.icon else None)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 

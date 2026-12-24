@@ -72,6 +72,7 @@ SETTINGS_COLUMNS = [
     "automod_caps_enabled", "automod_duplicate_enabled", "automod_mention_limit",
     "automod_spam_messages", "automod_spam_seconds", "automod_duplicate_messages",
     "automod_action", "raid_protection_enabled",
+    "update_channel_id", "update_last_version",
 ]
 IMPORT_ORDER = [
     "guild_settings",

@@ -64,6 +64,15 @@ GIVEAWAYS (OFFLINE-PROOF ENTRIES)
 - /giveaway list shows entry counts; /giveaway reroll skips previous winners when possible.
 - Works whether giveaways were created in Discord or from PRIME CONTROL.
 
+AUTOMATIC UPDATE ANNOUNCEMENTS
+- Run /updates channel and pick a channel (admin only). That is all the setup needed.
+- When the bot is updated, add a new release entry at the top of CHANGELOG.json
+  (unique version + added/fixed/changed lists), then restart/update the bot.
+- On startup the bot posts unseen release notes as embeds automatically and only
+  once per release. No mentions or pings, and no personal bot information.
+- /updates latest previews the latest notes; /updates status checks setup;
+  /updates disable turns announcements off.
+
 CLOUD DATABASE (data not on your PC)
 - Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to .env (free at dashboard.turso.dev).
 - Restart the bot. All data is then stored in the cloud.

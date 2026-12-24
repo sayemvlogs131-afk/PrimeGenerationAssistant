@@ -30,6 +30,14 @@ CONFIGURATION
 [ ] /config set-log-channel works
 [ ] /config reset shows confirmation and resets section
 
+AUTOMATIC UPDATE ANNOUNCEMENTS
+[ ] /updates channel sets a channel and posts the latest notes once
+[ ] /updates latest previews the newest CHANGELOG.json entry as an embed
+[ ] /updates status shows channel, latest version, and last announced version
+[ ] Adding a new top entry to CHANGELOG.json + restarting auto-posts it once (no duplicate on next restart)
+[ ] Update embed shows Added / Fixed / Changed sections and pings nobody
+[ ] /updates disable clears the channel and stops announcements
+
 MODERATION
 [ ] /warn adds warning; /warnings shows it; /clearwarn removes it
 [ ] /timeout applies timeout; /untimeout removes it

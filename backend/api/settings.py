@@ -18,13 +18,14 @@ ALLOWED_SETTINGS = {
     "level_cooldown_seconds","level_min_xp","level_max_xp","suggest_channel_id","automod_enabled","automod_spam_enabled",
     "automod_mentions_enabled","automod_invites_enabled","automod_links_enabled","automod_badwords_enabled","automod_caps_enabled",
     "automod_duplicate_enabled","automod_mention_limit","automod_spam_messages","automod_spam_seconds","automod_duplicate_messages",
-    "automod_action","raid_protection_enabled",
+    "automod_action","raid_protection_enabled","update_channel_id",
 }
 
 CHANNEL_FIELDS = {
     "welcome_channel_id","farewell_channel_id","log_channel_id","modlog_channel_id","message_log_channel_id",
     "member_log_channel_id","server_log_channel_id","ticket_category_id","ticket_log_channel_id",
     "ticket_panel_channel_id","ticket_transcript_channel_id","level_announce_channel_id","suggest_channel_id",
+    "update_channel_id",
 }
 ROLE_FIELDS = {"ticket_staff_role_id"}
 BOOL_FIELDS = {

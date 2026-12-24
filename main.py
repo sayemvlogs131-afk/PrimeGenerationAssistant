@@ -39,6 +39,7 @@ COG_MODULES = [
     "cogs.autoroles",
     "cogs.reaction_roles",
     "cogs.giveaways",
+    "cogs.updates",
     "cogs.levels",
     "cogs.suggestions",
     "cogs.utility",

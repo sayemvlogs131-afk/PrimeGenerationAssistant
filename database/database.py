@@ -57,6 +57,8 @@ SCHEMA_STATEMENTS = [
         automod_duplicate_messages INTEGER DEFAULT 3,
         automod_action TEXT DEFAULT 'warn',
         raid_protection_enabled INTEGER DEFAULT 0,
+        update_channel_id INTEGER,
+        update_last_version TEXT,
         created_at TEXT,
         updated_at TEXT
     )
@@ -267,6 +269,8 @@ MIGRATION_COLUMNS: dict[str, dict[str, str]] = {
         "automod_duplicate_messages": "INTEGER DEFAULT 3",
         "automod_action": "TEXT DEFAULT 'warn'",
         "raid_protection_enabled": "INTEGER DEFAULT 0",
+        "update_channel_id": "INTEGER",
+        "update_last_version": "TEXT",
         "created_at": "TEXT",
         "updated_at": "TEXT",
     },
@@ -437,7 +441,7 @@ class Database:
             "level_cooldown_seconds","level_min_xp","level_max_xp","suggest_channel_id","automod_enabled","automod_spam_enabled",
             "automod_mentions_enabled","automod_invites_enabled","automod_links_enabled","automod_badwords_enabled","automod_caps_enabled",
             "automod_duplicate_enabled","automod_mention_limit","automod_spam_messages","automod_spam_seconds","automod_duplicate_messages",
-            "automod_action","raid_protection_enabled","updated_at"
+            "automod_action","raid_protection_enabled","update_channel_id","update_last_version","updated_at"
         }
         if key not in allowed:
             raise ValueError(f"Invalid setting key: {key}")

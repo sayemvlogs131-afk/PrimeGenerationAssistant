@@ -27,7 +27,7 @@ def help_home_embed(interaction: discord.Interaction) -> discord.Embed:
         "Choose a category below to explore every command.",
     )
     embed.add_field(name="🚀 Quick Start", value="`/setup` → configure features\n`/config view` → check settings\n`/join` → stay in voice", inline=False)
-    embed.add_field(name="💎 Highlights", value="Moderation • Automod • Tickets • Levels • Giveaways • Suggestions • Logs", inline=False)
+    embed.add_field(name="💎 Highlights", value="Moderation • Automod • Tickets • Levels • Giveaways • Updates • Suggestions • Logs", inline=False)
     if interaction.guild and interaction.guild.icon:
         embed.set_thumbnail(url=interaction.guild.icon.url)
     return embed
@@ -176,6 +176,10 @@ class HelpView(discord.ui.View):
                 "`/config view` — View all settings",
                 "`/config reset` — Reset a section (with confirmation)",
                 "`/config set-log-channel` (+ mod/message/member/server)",
+                "`/updates channel` — Set the automatic update announcement channel",
+                "`/updates disable` — Turn off update announcements",
+                "`/updates latest` — Preview the latest bot update notes",
+                "`/updates status` — Check update announcement setup",
                 "`/serverstats` — Server statistics",
                 "`/backup-db` — Create a database backup",
                 "`/test` — Run safe self-tests (owner)",

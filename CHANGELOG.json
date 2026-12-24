@@ -1,0 +1,22 @@
+{
+  "releases": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-24",
+      "title": "Automatic Update Announcements",
+      "summary": "The bot can now announce what changed after each update. Setup only needs one channel, with no mentions or pings.",
+      "added": [
+        "Automatic bot update announcements posted in a channel you choose.",
+        "`/updates channel` to choose the announcement channel, `/updates disable` to turn it off, `/updates latest` to preview the latest notes, and `/updates status` to check setup.",
+        "Update notes use embeds with **Added**, **Fixed**, and **Changed** sections."
+      ],
+      "fixed": [
+        "Giveaway entries made during outages are recovered before winners are drawn, with safer end and reroll handling.",
+        "Persistent voice recovery and the bot watchdog are more reliable after restarts and connection drops."
+      ],
+      "changed": [
+        "Update announcements never ping or mention anyone and do not include personal bot information."
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@ Built with **Python 3.12+**, **discord.py 2.x**, and **SQLite (aiosqlite)**. Mod
 - **Autoroles**: auto-assign roles on join (everyone/humans/bots), hierarchy checks.
 - **Reaction/Button Roles**: button & select-menu panels, toggle behavior, persistent after restart.
 - **Giveaways**: create/end/reroll/cancel/list, persistent button **and 🎉 reaction** entry, automatic offline-entry reconciliation on reconnect, auto-end recovery after restarts/outages, `/giveaway sync`.
+- **Automatic Update Announcements**: `/updates channel` chooses one channel; after a new release is deployed the bot automatically posts embed notes with **Added / Fixed / Changed** sections — no mentions or pings, and no personal bot info. `/updates disable`, `/updates latest`, and `/updates status` included.
 - **Levels & XP**: XP per message with cooldown, random XP range, rank, leaderboard, level-up announcements, role rewards, disable per-channel.
 - **Suggestions**: modal submission, upvote/downvote buttons, approve/deny/consider.
 - **Utility**: ping, help, botinfo, serverinfo, userinfo, avatar, roleinfo, channelinfo, uptime, invite, poll, embed, announce.
@@ -34,6 +35,7 @@ Built with **Python 3.12+**, **discord.py 2.x**, and **SQLite (aiosqlite)**. Mod
 PrimeGenerationAssistant/
 │  main.py
 │  config.py
+│  CHANGELOG.json
 │  requirements.txt
 │  .env.example
 │  .gitignore
@@ -147,6 +149,30 @@ Requires `PyNaCl` and `davey` (both are in `requirements.txt`; the starter insta
 4. Expired giveaways are reconciled **before** winners are picked, so entries made while the bot was offline are officially counted. Transient Discord/network errors defer ending and retry automatically with backoff.
 5. `/giveaway sync <message_id>` forces a manual reaction recount. `/giveaway end` also reconciles first. `/giveaway reroll` skips previous winners when other entries are available. `/giveaway list` shows entry counts.
 6. While online, a periodic safety recount runs every 5 minutes and reaction add/remove events are tracked live (removing a reaction removes only a reaction-based entry, never a button entry).
+
+---
+
+## Automatic Update Announcements
+
+1. Run `/updates channel channel:#your-channel` (Administrator or Manage Server required). That is the only setup needed. The bot saves the channel and posts the latest notes there once as confirmation.
+2. Whenever the bot is updated, add the new release at the **top** of `CHANGELOG.json` with a new unique `version` and lists of `added`, `fixed`, and/or `changed` items.
+3. Restart/update the bot. On startup it posts any unseen release(s) automatically to the saved channel, then remembers the version so the same update is never posted twice.
+4. Announcements are embeds only, send with mentions disabled (no pings), and contain no personal bot information.
+5. Use `/updates latest` to preview the latest notes, `/updates status` to check the channel and version, and `/updates disable` to turn announcements off.
+
+Example `CHANGELOG.json` entry (newest first):
+
+```json
+{
+  "version": "1.0.1",
+  "date": "2026-12-25",
+  "title": "Small Update",
+  "summary": "A quick summary shown at the top of the embed.",
+  "added": ["Something new"],
+  "fixed": ["Something fixed"],
+  "changed": ["Something changed"]
+}
+```
 
 ---
 
