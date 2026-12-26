@@ -38,6 +38,10 @@ async def _verify_user_guild_access(request: Request, session: Session, guild_id
     except HTTPException as exc:
         if exc.status_code in (400, 401, 403):
             raise HTTPException(status_code=401, detail="Discord authorization expired. Please sign in again.")
+        # Keep working briefly with the last known good permission if Discord
+        # is temporarily rate-limiting or unavailable.
+        if cached is not None and exc.status_code in (429, 500, 502, 503, 504):
+            return cached[1]
         raise
     allowed = False
     for g in guilds or []:
