@@ -6,7 +6,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.config import web_settings
+from backend.security.deps import get_session
 from backend.security.guild import get_authorized_guild
+from backend.security.sessions import Session
+from backend.services.webhook_sender import resolve_member_identity
 
 router = APIRouter(prefix="/meta", tags=["meta"])
 
@@ -42,6 +45,22 @@ async def channels(guild_id: int, request: Request, guild=Depends(get_authorized
         })
     out.sort(key=lambda x: (x.get("type", 0), x.get("position", 0)))
     return {"channels": out}
+
+
+@router.get("/{guild_id}/me")
+async def me(
+    guild_id: int,
+    request: Request,
+    guild=Depends(get_authorized_guild),
+    session: Session = Depends(get_session),
+):
+    """Return the signed-in member's server display name and avatar for previews."""
+    username, avatar_url = await resolve_member_identity(request, guild_id, session)
+    return {
+        "id": str(session.user_id),
+        "username": username,
+        "avatar_url": avatar_url,
+    }
 
 
 @router.get("/{guild_id}/roles")

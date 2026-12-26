@@ -1,15 +1,18 @@
 ﻿import React, { useCallback, useEffect, useState } from "react";
 import {
+  Bot,
   ExternalLink,
   Megaphone,
   Plus,
   RefreshCw,
   Send,
   Trash2,
+  User,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
 import { useToast } from "../components/Toast.jsx";
+import { useAuth } from "../hooks/useAuth.jsx";
 import {
   Alert,
   ChannelSelect,
@@ -58,24 +61,32 @@ function validUrl(value) {
 
 export default function AnnouncementsPage({ guildId }) {
   const toast = useToast();
+  const { user } = useAuth();
   const [channels, setChannels] = useState([]);
   const [metaErr, setMetaErr] = useState("");
   const [metaLoading, setMetaLoading] = useState(true);
+  const [identity, setIdentity] = useState(null);
+  const [sendAs, setSendAs] = useState("bot");
   const [form, setForm] = useState(emptyForm);
   const [err, setErr] = useState("");
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
 
   const loadMeta = useCallback(async () => {
-    try {
-      const d = await api(`/meta/${guildId}/channels`);
-      setChannels(d.channels || []);
+    const [channelsRes, identityRes] = await Promise.allSettled([
+      api(`/meta/${guildId}/channels`),
+      api(`/meta/${guildId}/me`),
+    ]);
+    if (channelsRes.status === "fulfilled") {
+      setChannels(channelsRes.value.channels || []);
       setMetaErr("");
-    } catch (e) {
-      setMetaErr(e.message);
-    } finally {
-      setMetaLoading(false);
+    } else {
+      setMetaErr(channelsRes.reason?.message || "Could not load channels");
     }
+    if (identityRes.status === "fulfilled") {
+      setIdentity(identityRes.value || null);
+    }
+    setMetaLoading(false);
   }, [guildId]);
 
   useEffect(() => {
@@ -127,6 +138,9 @@ export default function AnnouncementsPage({ guildId }) {
 
   const embed = form.embed;
   const usedFields = embed.fields.filter((f) => f.name.trim() || f.value.trim());
+  const memberName = identity?.username || user?.username || "You";
+  const memberAvatar = identity?.avatar_url || user?.avatar || "";
+  const asMember = sendAs === "member";
 
   async function sendAnnouncement() {
     setErr("");
@@ -190,6 +204,9 @@ export default function AnnouncementsPage({ guildId }) {
 
     const summary = [
       `Send ${hasEmbed ? "an embed announcement" : "a message"} to ${channelLabel(channelId)}?`,
+      asMember
+        ? `Sender: ${memberName} (webhook styled with your name and avatar)`
+        : "Sender: bot account",
       content ? `Content: ${content.slice(0, 140)}${content.length > 140 ? "…" : ""}` : "",
       title ? `Embed title: ${title}` : "",
       form.mention_everyone ? "This message will ping @everyone." : "",
@@ -207,10 +224,13 @@ export default function AnnouncementsPage({ guildId }) {
           content,
           mention_everyone: !!form.mention_everyone,
           embed: embedPayload,
+          send_as: sendAs,
         },
       });
       setResult(res);
-      toast.success(`Announcement sent to #${res.channel_name || channelId}.`);
+      const senderLabel =
+        res.sent_as === "member" ? ` as ${res.display_name || memberName}` : "";
+      toast.success(`Announcement sent to #${res.channel_name || channelId}${senderLabel}.`);
     } catch (e) {
       setErr(e.message);
       toast.error(e.message);
@@ -226,7 +246,7 @@ export default function AnnouncementsPage({ guildId }) {
       <PageHead
         kicker="ANNOUNCEMENTS"
         title="Announcement & Embed Builder"
-        subtitle="Compose a message with an optional rich embed and send it through the bot. Nothing is sent until you confirm."
+        subtitle="Compose a message with an optional rich embed, then send it through the bot or with your own name and avatar via a webhook. Nothing is sent until you confirm."
         actions={<RefreshButton onClick={loadMeta} loading={metaLoading} label="Refresh channels" />}
       />
 
@@ -250,6 +270,11 @@ export default function AnnouncementsPage({ guildId }) {
           <div className="muted tiny">
             Posted in {result.channel_name ? `#${result.channel_name}` : `channel ${result.channel_id}`} ·
             message <span className="mono">{result.message_id}</span>
+            {result.sent_as === "member" ? (
+              <>
+                {" "}· sent as <strong>{result.display_name}</strong> via webhook
+              </>
+            ) : null}
           </div>
           <div className="row wrap" style={{ marginTop: 8 }}>
             <a
@@ -292,6 +317,38 @@ export default function AnnouncementsPage({ guildId }) {
             </Field>
 
             <Field
+              label="Send as"
+              hint={
+                asMember
+                  ? "Posts through a channel webhook styled with your server display name and avatar. The bot needs Manage Webhooks and Send Messages in the channel. Discord shows it as a webhook message, not activity from your real account."
+                  : "Posts as the PrimeGenerationAssistant bot account."
+              }
+            >
+              <div className="segmented sender-toggle" role="group" aria-label="Send messages as">
+                <button
+                  type="button"
+                  className={!asMember ? "active" : ""}
+                  onClick={() => {
+                    setSendAs("bot");
+                    setErr("");
+                  }}
+                >
+                  <Bot size={13} /> Bot account
+                </button>
+                <button
+                  type="button"
+                  className={asMember ? "active" : ""}
+                  onClick={() => {
+                    setSendAs("member");
+                    setErr("");
+                  }}
+                >
+                  <User size={13} /> My name &amp; avatar
+                </button>
+              </div>
+            </Field>
+
+            <Field
               label={`Message content (${form.content.length}/2000)`}
               hint="Optional when using an embed. Supports standard Discord markdown."
             >
@@ -314,7 +371,7 @@ export default function AnnouncementsPage({ guildId }) {
                 setErr("");
               }}
               label="Mention @everyone"
-              hint="Use carefully — only the bot's allowed mentions are parsed."
+              hint="Use carefully — only the allowed mentions are parsed."
             />
           </div>
 
@@ -508,12 +565,33 @@ export default function AnnouncementsPage({ guildId }) {
             ) : (
               <div className="discord-message-preview">
                 <div className="preview-author">
-                  <div className="logo small-logo">PG</div>
+                  {asMember ? (
+                    memberAvatar ? (
+                      <img
+                        className="preview-avatar"
+                        src={memberAvatar}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                      />
+                    ) : (
+                      <div className="logo small-logo">
+                        {(memberName || "?").slice(0, 2).toUpperCase()}
+                      </div>
+                    )
+                  ) : (
+                    <div className="logo small-logo">PG</div>
+                  )}
                   <div>
                     <div className="preview-bot-name">
-                      PrimeGenerationAssistant <Pill>APP</Pill>
+                      {asMember ? memberName : "PrimeGenerationAssistant"}{" "}
+                      <Pill>{asMember ? "WEBHOOK" : "APP"}</Pill>
                     </div>
-                    <div className="muted tiny">Today at 12:00</div>
+                    <div className="muted tiny">
+                      Today at 12:00{asMember ? " · via webhook" : ""}
+                    </div>
                   </div>
                 </div>
 

@@ -176,6 +176,49 @@ class DiscordREST:
     async def send_message(self, channel_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", f"{DISCORD_API}/channels/{channel_id}/messages", headers=self._bot_headers(), json=payload)
 
+    async def get_channel_webhooks(self, channel_id: int) -> list[dict[str, Any]]:
+        return await self._request(
+            "GET",
+            f"{DISCORD_API}/channels/{channel_id}/webhooks",
+            headers=self._bot_headers(),
+        )
+
+    async def create_channel_webhook(self, channel_id: int, name: str) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"{DISCORD_API}/channels/{channel_id}/webhooks",
+            headers=self._bot_headers(),
+            json={"name": name},
+        )
+
+    async def delete_webhook(self, webhook_id: str | int) -> Any:
+        return await self._request(
+            "DELETE",
+            f"{DISCORD_API}/webhooks/{webhook_id}",
+            headers=self._bot_headers(),
+        )
+
+    async def execute_webhook(
+        self,
+        webhook_id: str | int,
+        token: str,
+        payload: dict[str, Any],
+        *,
+        wait: bool = True,
+        thread_id: str | int | None = None,
+    ) -> Any:
+        params: dict[str, Any] = {}
+        if wait:
+            params["wait"] = "true"
+        if thread_id:
+            params["thread_id"] = str(thread_id)
+        return await self._request(
+            "POST",
+            f"{DISCORD_API}/webhooks/{webhook_id}/{token}",
+            json=payload,
+            params=params or None,
+        )
+
     async def get_message(self, channel_id: int, message_id: int) -> dict[str, Any]:
         return await self._request("GET", f"{DISCORD_API}/channels/{channel_id}/messages/{message_id}", headers=self._bot_headers())
 

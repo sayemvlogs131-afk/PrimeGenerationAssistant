@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.security.deps import require_csrf
 from backend.security.guild import get_authorized_guild
+from backend.security.sessions import Session
+from backend.services.webhook_sender import send_as_member
 from backend.utils.rest_helpers import (
     TEXT_CHANNEL_TYPES,
     get_channel_from_guild,
@@ -21,7 +23,7 @@ async def announce(
     payload: dict[str, Any],
     request: Request,
     guild=Depends(get_authorized_guild),
-    _=Depends(require_csrf),
+    session: Session = Depends(require_csrf),
 ):
     try:
         channel_id = int(payload.get("channel_id") or 0)
@@ -29,6 +31,10 @@ async def announce(
         channel_id = 0
     if channel_id <= 0:
         raise HTTPException(status_code=400, detail="channel_id is required")
+
+    send_as = str(payload.get("send_as") or "bot").strip().lower()
+    if send_as not in {"bot", "member"}:
+        raise HTTPException(status_code=400, detail="send_as must be 'bot' or 'member'")
 
     # Verify the channel belongs to this guild and is usable before sending.
     channel = await get_channel_from_guild(request, guild_id, channel_id)
@@ -82,13 +88,31 @@ async def announce(
         body["content"] = content
     if embed:
         body["embeds"] = [embed]
-    msg = await request.app.state.discord.send_message(channel_id, body)
-    return {
+
+    response: dict[str, Any] = {
         "ok": True,
-        "message_id": str(msg.get("id")),
         "channel_id": str(channel_id),
         "channel_name": channel.get("name"),
+        "sent_as": send_as,
     }
+    if send_as == "member":
+        channel_label = f"#{channel.get('name')}" if channel.get("name") else "this channel"
+        sent = await send_as_member(
+            request,
+            guild_id=guild_id,
+            channel=channel,
+            channel_label=channel_label,
+            session=session,
+            payload=body,
+        )
+        msg = sent["message"]
+        response["message_id"] = str(msg.get("id"))
+        response["display_name"] = sent["display_name"]
+        response["avatar_url"] = sent["avatar_url"]
+    else:
+        msg = await request.app.state.discord.send_message(channel_id, body)
+        response["message_id"] = str(msg.get("id"))
+    return response
 
 
 @router.post("/{guild_id}/poll")

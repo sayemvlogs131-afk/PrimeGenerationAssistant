@@ -31,6 +31,7 @@
 - OAuth2 Redirects: add `http://localhost:8000/auth/callback` (and the production callback later).
 - OAuth2 scopes used by login: `identify`, `guilds`.
 - Bot must already be a member of the managed server.
+- For sending announcements with your own name/avatar, give the bot **Manage Webhooks** and **Send Messages** in the channels where you use **Send as → My name & avatar**. This uses a channel webhook (official Discord API), not your user token; Discord shows it as a webhook message styled with your server display name and avatar.
 - For "Add to My Apps" / user install, enable **User Install** in the bot's Installation settings (already advertised by the bot's global commands).
 
 ## 4) Production

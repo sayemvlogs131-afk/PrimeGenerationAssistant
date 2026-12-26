@@ -764,6 +764,21 @@
   color: #fff;
 }
 
+.segmented.sender-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.preview-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .preview-content {
   display: flex;
   flex-direction: column;

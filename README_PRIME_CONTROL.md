@@ -14,7 +14,7 @@ Private owner-only web dashboard for **ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ �
 | Members | Search members, view roles/joined date, add/remove roles, view warnings & moderation history, clear active warning |
 | Moderation | Warn, timeout, untimeout, kick, ban, unban with reason + optional message purge (1h/6h/24h/3d/7d) and case log |
 | Roles | Create, edit (name, color, hoist, mentionable), delete roles; `@everyone`/managed roles protected in UI |
-| Announcements | Send messages with optional `@everyone` and full embed builder (title, description, color, footer, images, up to 25 fields) with live Discord-style preview |
+| Announcements | Send messages with optional `@everyone` and full embed builder (title, description, color, footer, images, up to 25 fields) with live Discord-style preview. Choose **Bot account** or **My name & avatar** (posts via a channel webhook styled with your server display name and avatar) |
 | Utility | Custom polls (2–5 options), send saved welcome/farewell test messages, quick links |
 | AutoMod | Manage banned words/phrases and AutoMod settings stored in the shared DB |
 | Levels | XP leaderboard, level rewards, manual XP/level adjustments |
@@ -33,6 +33,7 @@ Private owner-only web dashboard for **ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ �
 - Discord user token is used only for `/users/@me` and `/users/@me/guilds`; every admin action uses the **bot token + Discord REST**.
 - Real-time refresh uses Server-Sent Events (`/events/{guild_id}/stream`) with polling fallback (`/events/{guild_id}/changes`).
 - Mutations require the `X-CSRF-Token` header (returned by `/auth/me`).
+- “Send as me” announcements use Discord’s official webhook API: the backend reuses (or creates) one webhook named `PRIME CONTROL Sender` per channel and posts with the logged-in member’s server display name and avatar. The bot needs **Manage Webhooks** and **Send Messages** in that channel. Discord displays these as webhook messages styled to look like you; they are **not** sent from your real account, no user token is ever used for sending, and webhook tokens are never returned to the browser.
 
 ## Quick local run (Windows)
 1. Install backend deps in the repo venv:
@@ -77,6 +78,7 @@ Frontend (`frontend/.env`, build-time):
 - OAuth2 Redirect URL must exactly match `DISCORD_REDIRECT_URI`.
 - Scopes: `identify`, `guilds`.
 - Bot must be in the managed server with the permissions needed for the actions you use.
+- For **Announcements → Send as → My name & avatar**, grant the bot **Manage Webhooks** and **Send Messages** in the target channel (or server-wide).
 
 ## Production deployment checklist
 1. Deploy backend to an HTTPS Python host; set all backend env vars:
