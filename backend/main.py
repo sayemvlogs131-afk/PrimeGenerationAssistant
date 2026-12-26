@@ -137,6 +137,7 @@ async def security_and_rate_limit(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(dict.fromkeys([
+        web_settings.frontend_origin,
         web_settings.frontend_url,
         "http://localhost:5173",
         "http://127.0.0.1:5173",

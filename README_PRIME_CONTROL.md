@@ -60,7 +60,7 @@ Backend (`backend/.env`, never committed; root `.env` is loaded first for shared
 | `DISCORD_REDIRECT_URI` | Must exactly match the redirect added in Developer Portal |
 | `OWNER_DISCORD_ID` | Your Discord user ID (falls back to `OWNER_ID`) |
 | `TEST_GUILD_ID` / `ALLOWED_GUILD_ID` | The single server the dashboard may manage |
-| `FRONTEND_URL` | Exact frontend origin (CORS + post-login redirect) |
+| `FRONTEND_URL` | Frontend base URL used for post-login redirects (include `/repo` for GitHub Pages project sites; its origin is used for CORS) |
 | `BACKEND_URL` | Public backend base URL (used for links) |
 | `DATABASE_PATH` | SQLite path, relative to repo root or absolute (default `database/bot.db`) |
 | `BACKUP_DIR` | Backup output dir (default `database/backups`) |

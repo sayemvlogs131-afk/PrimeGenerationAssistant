@@ -44,7 +44,7 @@ Runs PRIME CONTROL on the same PC as the bot and uses the same local `database/b
    - `DISCORD_CLIENT_SECRET` from Discord Developer Portal → OAuth2
    - `DISCORD_REDIRECT_URI=https://<machine>.<tailnet>.ts.net/auth/callback`
    - `BACKEND_URL=https://<machine>.<tailnet>.ts.net`
-   - `FRONTEND_URL=https://<github-user>.github.io`
+   - `FRONTEND_URL=https://<github-user>.github.io/<repo>` (include the repo path for project Pages)
    - `DATABASE_PATH=database/bot.db`
    - `SESSION_SECRET` = long random string
    - `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`
@@ -65,7 +65,7 @@ The backend cannot run on GitHub Pages. Deploy it to any Python host (Fly.io, Re
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`
 - `DISCORD_REDIRECT_URI=https://<backend-host>/auth/callback`
 - `OWNER_DISCORD_ID`, `TEST_GUILD_ID`
-- `FRONTEND_URL=https://<frontend-origin>` (exact origin, e.g. `https://<user>.github.io`)
+- `FRONTEND_URL=https://<frontend-base>` (exact origin, or include `/repo` for GitHub Pages project sites; CORS uses the origin automatically)
 - `BACKEND_URL=https://<backend-host>`
 - `SESSION_SECRET` = long random value
 - `DATABASE_PATH` → persistent path to the shared DB (or `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` for libSQL)

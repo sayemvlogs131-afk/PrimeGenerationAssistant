@@ -3,6 +3,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -42,6 +43,14 @@ class WebSettings:
     def allowed_guild_id(self) -> int | None:
         # The existing bot is single-server by design.
         return self.test_guild_id
+
+    @property
+    def frontend_origin(self) -> str:
+        """Origin used for CORS (no path, even when the app is hosted under /repo)."""
+        parts = urlsplit(self.frontend_url)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+        return self.frontend_url
 
 
 def load_web_settings() -> WebSettings:
