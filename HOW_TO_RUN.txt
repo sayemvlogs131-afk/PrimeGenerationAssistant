@@ -73,6 +73,15 @@ AUTOMATIC UPDATE ANNOUNCEMENTS
 - /updates latest previews the latest notes; /updates status checks setup;
   /updates disable turns announcements off.
 
+AUTO RESPONSES (/autorespons)
+- /autorespons add trigger:<word or phrase> response:<text> (admin only)
+  saves the reply. Typing the trigger later makes the bot post the saved reply.
+- Matching ignores letter case and matches whole words or phrases only
+  (e.g. "hello" won't trigger on "othello"). One reply per message.
+- /autorespons remove trigger:<word or phrase> deletes a saved reply.
+- /autorespons list shows saved replies for the server.
+- Replies never ping or mention anyone. Saved replies are kept in the database.
+
 CLOUD DATABASE (data not on your PC)
 - Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to .env (free at dashboard.turso.dev).
 - Restart the bot. All data is then stored in the cloud.

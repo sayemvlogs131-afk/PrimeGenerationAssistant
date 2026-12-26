@@ -45,6 +45,7 @@ const TABLE_LABELS = {
   automod_words: "Banned words",
   automod_whitelist_roles: "AutoMod whitelist roles",
   automod_whitelist_channels: "AutoMod whitelist channels",
+  auto_responses: "Auto responses",
 };
 
 function timestampSlug() {
@@ -219,7 +220,7 @@ export default function DatabasePage({ guildId }) {
     }
     if (importMode === "replace") {
       const typed = window.prompt(
-        "REPLACE mode first DELETES all existing tickets, giveaways, suggestions, levels, warnings, cases, autoroles, reaction roles, AutoMod data and settings for this server.\n\nCreate a backup first if you are unsure. Type REPLACE (all caps) to continue:"
+        "REPLACE mode first DELETES all existing tickets, giveaways, suggestions, levels, warnings, cases, autoroles, reaction roles, AutoMod data, auto responses and settings for this server.\n\nCreate a backup first if you are unsure. Type REPLACE (all caps) to continue:"
       );
       if (typed !== "REPLACE") {
         if (typed !== null) setImportErr("Replace confirmation did not match. Nothing was imported.");
@@ -463,8 +464,8 @@ export default function DatabasePage({ guildId }) {
                 <h3>Export Server Snapshot</h3>
                 <p className="muted tiny">
                   Download a JSON snapshot of this server's settings, tickets, giveaways,
-                  suggestions, levels, warnings, moderation cases, autoroles, reaction roles, and
-                  AutoMod configuration.
+                  suggestions, levels, warnings, moderation cases, autoroles, reaction roles,
+                  AutoMod configuration, and auto responses.
                 </p>
               </div>
               <span className="card-icon">
@@ -631,7 +632,7 @@ export default function DatabasePage({ guildId }) {
                 </div>
                 <div className="muted tiny">
                   All tickets, giveaways, suggestions, levels, warnings, cases, autoroles, reaction
-                  roles, AutoMod data, and settings for this server are deleted before the snapshot
+                  roles, AutoMod data, auto responses, and settings for this server are deleted before the snapshot
                   is imported. Create a backup first. You will be asked to type REPLACE to confirm.
                 </div>
               </div>

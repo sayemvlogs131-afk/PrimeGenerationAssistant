@@ -28,6 +28,7 @@ SIMPLE_GUILD_TABLES: list[tuple[str, str]] = [
     ("automod_words", "guild_id"),
     ("automod_whitelist_roles", "guild_id"),
     ("automod_whitelist_channels", "guild_id"),
+    ("auto_responses", "guild_id"),
 ]
 
 ID_GUILD_TABLES: dict[str, list[str]] = {
@@ -93,6 +94,7 @@ IMPORT_ORDER = [
     "automod_words",
     "automod_whitelist_roles",
     "automod_whitelist_channels",
+    "auto_responses",
 ]
 DELETE_ORDER = [
     "suggestion_votes",
@@ -112,6 +114,7 @@ DELETE_ORDER = [
     "automod_words",
     "automod_whitelist_roles",
     "automod_whitelist_channels",
+    "auto_responses",
 ]
 
 
@@ -171,6 +174,7 @@ def _allowed_columns() -> dict[str, set[str]]:
             "automod_words": {"guild_id", "word"},
             "automod_whitelist_roles": {"guild_id", "role_id"},
             "automod_whitelist_channels": {"guild_id", "channel_id"},
+            "auto_responses": {"guild_id", "trigger", "response", "created_at", "updated_at"},
         }
         allowed[table] = known[table]
     for table, (_join_sql, _fk, cols) in CHILD_TABLES.items():
@@ -274,7 +278,7 @@ async def database_stats(guild_id: int, request: Request, guild=Depends(get_auth
         "giveaways", "giveaway_entries", "levels", "level_rewards",
         "level_disabled_channels", "level_disabled_roles", "suggestions",
         "suggestion_votes", "autoroles", "reaction_roles", "automod_words",
-        "automod_whitelist_roles", "automod_whitelist_channels",
+        "automod_whitelist_roles", "automod_whitelist_channels", "auto_responses",
     ]
     total_counts: dict[str, int] = {}
     for table in tables:

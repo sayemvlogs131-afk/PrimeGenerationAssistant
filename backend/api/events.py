@@ -43,6 +43,8 @@ async def _signature(db, guild_id: int) -> str:
         ("(SELECT COUNT(*) FROM automod_words WHERE guild_id=?)", (guild_id,)),
         ("(SELECT COUNT(*) FROM automod_whitelist_roles WHERE guild_id=?)", (guild_id,)),
         ("(SELECT COUNT(*) FROM automod_whitelist_channels WHERE guild_id=?)", (guild_id,)),
+        ("(SELECT COUNT(*) FROM auto_responses WHERE guild_id=?)", (guild_id,)),
+        ("COALESCE((SELECT MAX(updated_at) FROM auto_responses WHERE guild_id=?), '')", (guild_id,)),
     ]
     sql = "SELECT " + ", ".join(f"{expr} AS c{i}" for i, (expr, _) in enumerate(parts))
     params = tuple(p for _, ps in parts for p in ps)

@@ -17,6 +17,7 @@ Built with **Python 3.12+**, **discord.py 2.x**, and **SQLite (aiosqlite)**. Mod
 - **Reaction/Button Roles**: button & select-menu panels, toggle behavior, persistent after restart.
 - **Giveaways**: create/end/reroll/cancel/list, persistent button **and 🎉 reaction** entry, automatic offline-entry reconciliation on reconnect, auto-end recovery after restarts/outages, `/giveaway sync`.
 - **Automatic Update Announcements**: `/updates channel` chooses one channel; after a new release is deployed the bot automatically posts embed notes with **Added / Improved / Fixed / Changed** sections — no mentions or pings, and no personal bot info. `/updates disable`, `/updates latest`, and `/updates status` included.
+- **Auto Responses**: save a word or phrase with `/autorespons add` and the bot replies with your saved message whenever someone types it. Case-insensitive whole-word/phrase matching, one reply per message, no pings; `/autorespons remove` and `/autorespons list` manage saved replies.
 - **Levels & XP**: XP per message with cooldown, random XP range, rank, leaderboard, level-up announcements, role rewards, disable per-channel.
 - **Suggestions**: modal submission, upvote/downvote buttons, approve/deny/consider.
 - **Utility**: ping, help, botinfo, serverinfo, userinfo, avatar, roleinfo, channelinfo, uptime, invite, poll, embed, announce.
@@ -174,6 +175,21 @@ Example `CHANGELOG.json` entry (newest first):
   "changed": ["Something changed"]
 }
 ```
+
+---
+
+## Auto Responses (`/autorespons`)
+
+1. Run `/autorespons add trigger:<word or phrase> response:<message>` (Administrator or Manage Server required).
+2. When any member types that word or phrase in the server, the bot replies with your saved message once.
+3. Run `/autorespons add` again with the same trigger to update the reply, `/autorespons remove` to delete it, and `/autorespons list` to see every saved reply (first 20 shown).
+
+Matching rules:
+- Matching is **case-insensitive** and treats the trigger as a **whole word or phrase**. For example, trigger `hello` matches "Hello everyone!" but not "othello"; trigger `good morning` matches "Good   morning team".
+- Only human members trigger replies (other bots and webhooks are ignored).
+- Each message gets **one reply**: when several triggers match, the longest trigger wins.
+- Replies never ping or mention anyone, even if the saved text contains `@everyone`, role, or user mentions.
+- Saved triggers are limited to 100 characters and replies to 1,500 characters. Trigger whitespace is normalized and triggers are stored lowercase.
 
 ---
 

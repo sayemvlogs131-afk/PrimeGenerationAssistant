@@ -1,6 +1,24 @@
 {
   "releases": [
     {
+      "version": "1.2.0",
+      "date": "2026-12-26",
+      "title": "Auto Responses",
+      "summary": "Save replies for specific words or phrases and let the bot answer automatically when someone types them.",
+      "added": [
+        "`/autorespons add` saves a trigger word or phrase and the reply the bot sends when someone types it.",
+        "`/autorespons remove` deletes a saved reply, and `/autorespons list` shows every saved reply for the server.",
+        "A new **Auto Responses** page in `/help` explains the commands and how matching works.",
+        "Saved auto-responses are included in PRIME CONTROL database backups, exports, imports, and live refresh."
+      ],
+      "improved": [
+        "Saved auto-responses can be updated at any time by running `/autorespons add` again with the same trigger."
+      ],
+      "changed": [
+        "Auto-responses match whole words or phrases and ignore letter case; each message gets at most one reply and pings are always disabled."
+      ]
+    },
+    {
       "version": "1.1.0",
       "date": "2026-12-24",
       "title": "Improved Section Added",

@@ -27,7 +27,7 @@ def help_home_embed(interaction: discord.Interaction) -> discord.Embed:
         "Choose a category below to explore every command.",
     )
     embed.add_field(name="🚀 Quick Start", value="`/setup` → configure features\n`/config view` → check settings\n`/join` → stay in voice", inline=False)
-    embed.add_field(name="💎 Highlights", value="Moderation • Automod • Tickets • Levels • Giveaways • Updates • Suggestions • Logs", inline=False)
+    embed.add_field(name="💎 Highlights", value="Moderation • Automod • Auto Responses • Tickets • Levels • Giveaways • Updates • Suggestions • Logs", inline=False)
     if interaction.guild and interaction.guild.icon:
         embed.set_thumbnail(url=interaction.guild.icon.url)
     return embed
@@ -59,6 +59,7 @@ class HelpView(discord.ui.View):
         options=[
             discord.SelectOption(label="Moderation", value="mod", emoji="🛡️", description="Ban, kick, timeout, warn, clear, lock"),
             discord.SelectOption(label="Automod", value="automod", emoji="🤖", description="Anti-spam, filters, raid protection"),
+            discord.SelectOption(label="Auto Responses", value="autoresponses", emoji="💬", description="Saved replies triggered by words or phrases"),
             discord.SelectOption(label="Tickets", value="tickets", emoji="🎫", description="Support ticket system"),
             discord.SelectOption(label="Welcome", value="welcome", emoji="👋", description="Welcome and farewell messages"),
             discord.SelectOption(label="Logging", value="logging", emoji="📜", description="Server event logs"),
@@ -99,6 +100,12 @@ class HelpView(discord.ui.View):
                 "`/automod add-word` / `remove-word` / `list-words`",
                 "`/automod whitelist-role` / `unwhitelist-role`",
                 "`/automod whitelist-channel` / `unwhitelist-channel`",
+            ]),
+            "autoresponses": ("💬 Auto Responses", [
+                "`/autorespons add` — Save a reply for a word or phrase (admin)",
+                "`/autorespons remove` — Remove a saved reply (admin)",
+                "`/autorespons list` — List saved replies for this server (admin)",
+                "When someone types the trigger as a whole word or phrase (case-insensitive), the bot replies once with the saved message and never pings anyone.",
             ]),
             "tickets": ("🎫 Tickets", [
                 "`/ticket setup` — Configure ticket system",

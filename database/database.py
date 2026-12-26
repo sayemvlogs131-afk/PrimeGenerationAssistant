@@ -230,6 +230,16 @@ SCHEMA_STATEMENTS = [
         channel_id INTEGER NOT NULL,
         PRIMARY KEY(guild_id, channel_id)
     )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS auto_responses (
+        guild_id INTEGER NOT NULL,
+        trigger TEXT NOT NULL,
+        response TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(guild_id, trigger)
+    )
     """
 ]
 

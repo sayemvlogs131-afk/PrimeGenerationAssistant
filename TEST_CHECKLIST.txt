@@ -38,6 +38,19 @@ AUTOMATIC UPDATE ANNOUNCEMENTS
 [ ] Update embed shows Added / Improved / Fixed / Changed sections and pings nobody
 [ ] /updates disable clears the channel and stops announcements
 
+AUTO RESPONSES
+[ ] /autorespons add trigger:hello response:Hi there! saves the reply
+[ ] Typing "hello" (any letter case) makes the bot reply "Hi there!" once
+[ ] "othello" or other words containing the trigger do not trigger a reply
+[ ] Adding the same trigger again updates the saved reply
+[ ] /autorespons list shows saved triggers and replies
+[ ] /autorespons remove trigger:hello deletes it and typing hello no longer replies
+[ ] Non-admin members cannot run /autorespons add/remove/list
+[ ] Replies with @everyone or user mentions do not ping anyone
+[ ] Bot messages do not trigger auto-responses (no reply loops)
+[ ] /help Auto Responses page lists the commands
+[ ] Saved replies persist after bot restart
+
 MODERATION
 [ ] /warn adds warning; /warnings shows it; /clearwarn removes it
 [ ] /timeout applies timeout; /untimeout removes it

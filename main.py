@@ -33,6 +33,7 @@ COG_MODULES = [
     "cogs.configuration",
     "cogs.moderation",
     "cogs.automod",
+    "cogs.autoresponses",
     "cogs.welcome",
     "cogs.tickets",
     "cogs.logging",
