@@ -36,7 +36,30 @@
 
 ## 4) Production
 
-### Backend (HTTPS Python host)
+### Option A: Tailscale Funnel on this PC (no cloud host)
+Runs PRIME CONTROL on the same PC as the bot and uses the same local `database/bot.db` — no cloud database migration.
+1. Install Tailscale on the PC, sign in, and enable **Funnel** for the machine (`tailscale funnel --bg 8000` prints an enable link if Funnel is off on the tailnet).
+2. Create `backend/.env` from `backend/.env.example` and set:
+   - `DISCORD_CLIENT_ID`, `OWNER_DISCORD_ID`, `TEST_GUILD_ID` (can reuse root `.env` values)
+   - `DISCORD_CLIENT_SECRET` from Discord Developer Portal → OAuth2
+   - `DISCORD_REDIRECT_URI=https://<machine>.<tailnet>.ts.net/auth/callback`
+   - `BACKEND_URL=https://<machine>.<tailnet>.ts.net`
+   - `FRONTEND_URL=https://<github-user>.github.io`
+   - `DATABASE_PATH=database/bot.db`
+   - `SESSION_SECRET` = long random string
+   - `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`
+3. Add `https://<machine>.<tailnet>.ts.net/auth/callback` under OAuth2 → Redirects in the Discord Developer Portal.
+4. Start the backend and keep it running:
+   - `powershell -NoProfile -ExecutionPolicy Bypass -File .\start_backend.ps1`
+   - `powershell -NoProfile -ExecutionPolicy Bypass -File .\INSTALL_BACKEND_WATCHDOG.ps1` (checks every 2 minutes and restarts it if down)
+   - Stop it with `powershell -NoProfile -ExecutionPolicy Bypass -File .\stop_backend.ps1`
+5. Point Tailscale Funnel at port 8000: `tailscale funnel --bg 8000` (persists across reboots while Tailscale is running).
+6. Verify `https://<machine>.<tailnet>.ts.net/health` returns `{"ok": true, ...}`.
+7. In the GitHub repo: enable **Pages → Source: GitHub Actions**, set Actions variable `PRIME_CONTROL_API_BASE=https://<machine>.<tailnet>.ts.net` (optional if workflow fallback is already right), then run the “Deploy PRIME CONTROL Frontend” workflow.
+
+Note: the PC and Tailscale must stay on while you use PRIME CONTROL from the web.
+
+### Option B: Cloud backend (HTTPS Python host)
 The backend cannot run on GitHub Pages. Deploy it to any Python host (Fly.io, Render, Railway, VPS, etc.) and set:
 - `DISCORD_TOKEN` (bot token)
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`

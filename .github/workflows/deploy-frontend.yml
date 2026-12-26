@@ -32,7 +32,7 @@ jobs:
       - run: npm ci || npm install
       - run: npm run build
         env:
-          VITE_API_BASE: ${{ vars.PRIME_CONTROL_API_BASE || 'http://localhost:8000' }}
+          VITE_API_BASE: ${{ vars.PRIME_CONTROL_API_BASE || 'https://desktop-t8eb30n.tailfa778d.ts.net' }}
           GITHUB_PAGES_BASE: /PrimeGenerationAssistant/
       - uses: actions/upload-pages-artifact@v3
         with:

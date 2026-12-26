@@ -28,7 +28,7 @@ Private owner-only web dashboard for **ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ �
 
 ## Architecture notes
 - GitHub Pages hosts **only the static frontend**. It cannot run Python.
-- The backend must run separately on a Python host reachable over **HTTPS**.
+- The backend must run separately and be reachable over **HTTPS**. You can run it on your own PC with **Tailscale Funnel** (no cloud host, uses the same local DB as the bot) — see `docs/PRIME_CONTROL_SETUP.md` → “Option A: Tailscale Funnel on this PC”. The PC and Tailscale must stay on.
 - Auth flow: Discord OAuth2 (`identify guilds`) → backend verifies `OWNER_DISCORD_ID` → server-side session cookie → guild authorization checked on every request. The browser never receives the bot token or client secret.
 - Discord user token is used only for `/users/@me` and `/users/@me/guilds`; every admin action uses the **bot token + Discord REST**.
 - Real-time refresh uses Server-Sent Events (`/events/{guild_id}/stream`) with polling fallback (`/events/{guild_id}/changes`).
