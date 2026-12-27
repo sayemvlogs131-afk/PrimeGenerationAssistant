@@ -2,6 +2,8 @@
 import { loginUrl } from "../api/client";
 import { useAuth } from "../hooks/useAuth.jsx";
 import { Shield, Lock, Server } from "lucide-react";
+import bannerImg from "../assets/prime-banner.jpg";
+import profileImg from "../assets/prime-profile.jpg";
 
 export default function LoginPage() {
   const auth = useAuth();
@@ -11,9 +13,17 @@ export default function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-bg" />
-      <div className="login-card">
-        <div className="logo big">PG</div>
-        <div className="kicker">PRIVATE SERVER MANAGEMENT</div>
+      <div className="login-card login-card-branded">
+        <div className="login-banner">
+          <img src={bannerImg} alt="Prime Generation server banner" />
+        </div>
+        <div className="login-card-body">
+          <img
+            className="login-avatar"
+            src={profileImg}
+            alt="Prime Generation server profile"
+          />
+          <div className="kicker">PRIVATE SERVER MANAGEMENT</div>
         <h1>PRIME CONTROL</h1>
         <p className="subtitle">Advanced Discord Server Management Panel</p>
         <p className="muted">Powered by ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ</p>
@@ -34,6 +44,7 @@ export default function LoginPage() {
           <div><Server size={14}/> Real bot control</div>
         </div>
         <p className="tiny muted">Only the authorized owner account can access this dashboard.</p>
+        </div>
       </div>
     </div>
   );

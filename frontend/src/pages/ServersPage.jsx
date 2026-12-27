@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../hooks/useAuth.jsx";
 import { RefreshCw, Search, LogOut, Server } from "lucide-react";
+import bannerImg from "../assets/prime-banner.jpg";
+import profileImg from "../assets/prime-profile.jpg";
 
 export default function ServersPage() {
   const [servers, setServers] = useState([]);
@@ -26,17 +28,27 @@ export default function ServersPage() {
   const filtered = servers.filter(s => (s.name || "").toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="page-wrap">
-      <div className="top-hero">
-        <div>
-          <div className="kicker">PRIME CONTROL</div>
-          <h1>SELECT YOUR SERVER</h1>
-          <p className="muted">Choose a Discord server to manage using Prime Control.</p>
+      <section className="card server-hero">
+        <div className="server-hero-banner">
+          <img src={bannerImg} alt="Prime Generation server banner" />
         </div>
-        <div className="row">
-          <button className="btn ghost" onClick={load}><RefreshCw size={16}/> Refresh</button>
-          <button className="btn ghost" onClick={logout}><LogOut size={16}/> Logout</button>
+        <div className="server-hero-body">
+          <img
+            className="server-hero-avatar"
+            src={profileImg}
+            alt="Prime Generation server profile"
+          />
+          <div className="server-hero-copy">
+            <div className="kicker">PRIME CONTROL</div>
+            <h1>SELECT YOUR SERVER</h1>
+            <p className="muted">Choose a Discord server to manage using Prime Control.</p>
+          </div>
+          <div className="row server-hero-actions">
+            <button className="btn ghost" onClick={load}><RefreshCw size={16}/> Refresh</button>
+            <button className="btn ghost danger-text" onClick={logout}><LogOut size={16}/> Logout</button>
+          </div>
         </div>
-      </div>
+      </section>
 
       <div className="toolbar">
         <div className="search">

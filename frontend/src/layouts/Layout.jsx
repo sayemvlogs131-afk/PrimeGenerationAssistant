@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth.jsx";
+import profileImg from "../assets/prime-profile.jpg";
 
 const NAV_SECTIONS = [
   {
@@ -113,7 +114,7 @@ export default function Layout({ guild, children }) {
       <aside className={`sidebar${menuOpen ? " open" : ""}`} aria-label="Dashboard navigation">
         <div className="sidebar-top">
           <div className="brand">
-            <div className="logo">PG</div>
+            <img className="logo logo-img" src={profileImg} alt="Prime Generation logo" />
             <div>
               <div className="brand-name">PRIME CONTROL</div>
               <div className="brand-sub">Powered by Prime Generation</div>
