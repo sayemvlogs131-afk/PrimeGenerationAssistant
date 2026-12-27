@@ -377,6 +377,10 @@
   flex-shrink: 0;
 }
 
+.topbar-logout {
+  white-space: nowrap;
+}
+
 .live-badge {
   display: inline-flex;
   align-items: center;

@@ -216,6 +216,15 @@ export default function Layout({ guild, children }) {
               <Server size={14} />
               {gid}
             </span>
+            <button
+              type="button"
+              className="btn ghost small danger-text topbar-logout"
+              onClick={handleLogout}
+              title="Log out of PRIME CONTROL"
+            >
+              <LogOut size={14} />
+              <span>Logout</span>
+            </button>
           </div>
         </header>
         <div className="content">{children}</div>

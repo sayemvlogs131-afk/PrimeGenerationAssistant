@@ -136,6 +136,10 @@
     font-size: 11px;
   }
 
+  .topbar-right .live-badge {
+    display: none;
+  }
+
   .content {
     padding: 16px 12px 38px;
   }

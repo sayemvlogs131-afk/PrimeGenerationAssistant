@@ -27,6 +27,10 @@ async def _verify_user_guild_access(request: Request, session: Session, guild_id
     Results are cached briefly per (session, guild) so ordinary dashboard API
     calls do not hit Discord's user-guild endpoint every time.
     """
+    # Owner-only deployments should not be logged out when Discord's OAuth
+    # access token expires; the persistent session already verified the owner.
+    if web_settings.owner_discord_id and session.user_id == web_settings.owner_discord_id:
+        return True
     cache: dict[tuple[str, int], tuple[float, bool]] = request.app.state.__dict__.setdefault("guild_perm_cache", {})
     key = (session.session_id, guild_id)
     now = time.time()

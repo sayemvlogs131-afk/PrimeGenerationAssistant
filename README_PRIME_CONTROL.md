@@ -29,7 +29,7 @@ Private owner-only web dashboard for **ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ �
 ## Architecture notes
 - GitHub Pages hosts **only the static frontend**. It cannot run Python.
 - The backend must run separately and be reachable over **HTTPS**. You can run it on your own PC with **Tailscale Funnel** (no cloud host, uses the same local DB as the bot) — see `docs/PRIME_CONTROL_SETUP.md` → “Option A: Tailscale Funnel on this PC”. The PC and Tailscale must stay on.
-- Auth flow: Discord OAuth2 (`identify guilds`) → backend verifies `OWNER_DISCORD_ID` → server-side session cookie → guild authorization checked on every request. The browser never receives the bot token or client secret.
+- Auth flow: Discord OAuth2 (`identify guilds`) → backend verifies `OWNER_DISCORD_ID` → server-side persistent session (stored in the shared DB, signed cookie valid up to 1 year and refreshed while you use the dashboard) → guild authorization checked on every request. Owner login survives browser closes, backend restarts and PC reboots without signing in again; **Logout** (top bar and sidebar) revokes the session everywhere. The browser never receives the bot token or client secret.
 - Discord user token is used only for `/users/@me` and `/users/@me/guilds`; every admin action uses the **bot token + Discord REST**.
 - Real-time refresh uses Server-Sent Events (`/events/{guild_id}/stream`) with polling fallback (`/events/{guild_id}/changes`).
 - Mutations require the `X-CSRF-Token` header (returned by `/auth/me`).
@@ -97,7 +97,8 @@ Frontend (`frontend/.env`, build-time):
 ## Security notes
 - Never commit `.env`, bot tokens, client secrets, session secrets, or database files.
 - Owner check and guild authorization happen server-side on every request.
-- OAuth `state` is validated and single-use/expiring; sessions are signed cookies; CSRF header required for mutations; rate limiting on login and API.
+- OAuth `state` is validated and single-use/expiring; sessions are signed cookies backed by records in the shared DB; CSRF header required for mutations; rate limiting on login and API.
+- Owner sessions do not store the Discord user OAuth token (which expires after ~7 days) and do not require it on later requests; the session record is removed on logout or after 1 year of inactivity.
 - If a token or secret was ever pasted into chat or logs, rotate it in the Discord Developer Portal before deploying.
 
 ## Status

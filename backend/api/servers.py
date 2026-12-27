@@ -23,13 +23,42 @@ def _has_manage_perms(permissions: str | int | None, owner: bool) -> bool:
     return bool(p & ADMINISTRATOR) or bool(p & MANAGE_GUILD)
 
 
+def _icon_url(gid: str, icon: str | None) -> str | None:
+    if not icon:
+        return None
+    return f"https://cdn.discordapp.com/icons/{gid}/{icon}.png?size=128"
+
+
 @router.get("")
 async def list_servers(request: Request, session: Session = Depends(require_owner)):
-    user_guilds = await request.app.state.discord.get_user_guilds(session.access_token)
-    bot_guilds = await request.app.state.discord.get_bot_guilds()
+    discord = request.app.state.discord
+    bot_guilds = await discord.get_bot_guilds()
+
+    # Owner-only mode: persistent sessions do not depend on Discord's expiring
+    # user OAuth token, so list the bot's eligible servers directly.
+    if web_settings.owner_discord_id and session.user_id == web_settings.owner_discord_id:
+        eligible: list[dict[str, Any]] = []
+        for g in bot_guilds:
+            gid = str(g.get("id"))
+            if web_settings.allowed_guild_id and gid != str(web_settings.allowed_guild_id):
+                continue
+            eligible.append({
+                "id": gid,
+                "name": g.get("name"),
+                "icon": _icon_url(gid, g.get("icon")),
+                "owner": True,
+                "permissions": str(g.get("permissions") or "0"),
+                "bot_installed": True,
+                "bot_connected": True,
+                "member_count": g.get("approximate_member_count"),
+            })
+        eligible.sort(key=lambda x: (x.get("name") or "").lower())
+        return {"servers": eligible}
+
+    user_guilds = await discord.get_user_guilds(session.access_token)
     bot_ids = {str(g.get("id")) for g in bot_guilds}
 
-    eligible: list[dict[str, Any]] = []
+    eligible = []
     for g in user_guilds:
         gid = str(g.get("id"))
         if web_settings.allowed_guild_id and gid != str(web_settings.allowed_guild_id):
@@ -38,12 +67,10 @@ async def list_servers(request: Request, session: Session = Depends(require_owne
             continue
         if not _has_manage_perms(g.get("permissions"), bool(g.get("owner"))):
             continue
-        icon = g.get("icon")
-        icon_url = f"https://cdn.discordapp.com/icons/{gid}/{icon}.png?size=128" if icon else None
         eligible.append({
             "id": gid,
             "name": g.get("name"),
-            "icon": icon_url,
+            "icon": _icon_url(gid, g.get("icon")),
             "owner": bool(g.get("owner")),
             "permissions": str(g.get("permissions")),
             "bot_installed": True,

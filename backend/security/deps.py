@@ -8,8 +8,8 @@ from backend.config import web_settings
 from backend.security.sessions import Session
 
 
-def get_session(request: Request) -> Session:
-    session = request.app.state.sessions.get(request.cookies.get("pc_session"))
+async def get_session(request: Request) -> Session:
+    session = await request.app.state.sessions.get(request.cookies.get("pc_session"))
     if not session:
         raise HTTPException(status_code=401, detail="Not authenticated")
     return session

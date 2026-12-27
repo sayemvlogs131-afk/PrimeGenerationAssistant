@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from backend.config import web_settings
 from backend.security.deps import get_session, require_owner
+from backend.security.sessions import SESSION_TTL_SECONDS
 from backend.security.utils import client_ip, new_state
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -17,7 +18,7 @@ def _set_cookie(resp, key: str, value: str, *, http_only: bool) -> None:
     resp.set_cookie(
         key,
         value,
-        max_age=60 * 60 * 12 if key in {"pc_session", "pc_csrf"} else 600,
+        max_age=SESSION_TTL_SECONDS if key in {"pc_session", "pc_csrf"} else 600,
         httponly=http_only,
         secure=web_settings.cookie_secure,
         samesite=web_settings.cookie_samesite,
@@ -77,11 +78,14 @@ async def callback(request: Request, code: str | None = None, state: str | None 
         _clear_cookie(resp, "pc_oauth_state")
         return resp
 
-    signed, session = request.app.state.sessions.create(
+    is_owner = bool(web_settings.owner_discord_id) and user_id == web_settings.owner_discord_id
+    signed, session = await request.app.state.sessions.create(
         user_id=user_id,
         username=f"{user.get('username','')}",
         avatar=user.get("avatar"),
-        access_token=access_token,
+        # Owner sessions are validated by OWNER_DISCORD_ID; do not persist the
+        # OAuth token since it is not needed by the single-owner dashboard.
+        access_token="" if is_owner else access_token,
         token_type=token_type,
         token_expires_in=expires_in,
     )
@@ -96,7 +100,8 @@ async def callback(request: Request, code: str | None = None, state: str | None 
 
 @router.get("/me")
 async def me(request: Request):
-    session = request.app.state.sessions.get(request.cookies.get("pc_session"))
+    signed_cookie = request.cookies.get("pc_session")
+    session = await request.app.state.sessions.get(signed_cookie)
     if not session:
         return JSONResponse({"authenticated": False}, status_code=200)
     if web_settings.owner_discord_id and session.user_id != web_settings.owner_discord_id:
@@ -104,7 +109,7 @@ async def me(request: Request):
     avatar_url = None
     if session.avatar:
         avatar_url = f"https://cdn.discordapp.com/avatars/{session.user_id}/{session.avatar}.png?size=128"
-    return {
+    resp = JSONResponse({
         "authenticated": True,
         "owner": True,
         "user": {
@@ -113,14 +118,19 @@ async def me(request: Request):
             "avatar": avatar_url,
         },
         "csrfToken": session.csrf_token,
-    }
+    })
+    if signed_cookie:
+        # Slide the persistent login cookie forward while the dashboard is used.
+        _set_cookie(resp, "pc_session", request.app.state.sessions.refresh_cookie(session.session_id), http_only=True)
+        _set_cookie(resp, "pc_csrf", session.csrf_token, http_only=False)
+    return resp
 
 
 @router.post("/logout")
 async def logout(request: Request):
-    session = request.app.state.sessions.get(request.cookies.get("pc_session"))
+    session = await request.app.state.sessions.get(request.cookies.get("pc_session"))
     if session:
-        request.app.state.sessions.delete(session.session_id)
+        await request.app.state.sessions.delete(session.session_id)
     resp = JSONResponse({"ok": True})
     _clear_cookie(resp, "pc_session")
     _clear_cookie(resp, "pc_csrf")

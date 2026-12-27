@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { useAuth } from "../hooks/useAuth.jsx";
 import { RefreshCw, Search, LogOut, Server } from "lucide-react";
 
 export default function ServersPage() {
@@ -9,6 +10,7 @@ export default function ServersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const nav = useNavigate();
+  const auth = useAuth();
 
   async function load() {
     setLoading(true); setError("");
@@ -19,7 +21,7 @@ export default function ServersPage() {
     finally { setLoading(false); }
   }
   useEffect(() => { load(); }, []);
-  async function logout() { await api("/auth/logout", { method: "POST" }); window.location.href = "/"; }
+  async function logout() { await auth.logout(); nav("/", { replace: true }); }
 
   const filtered = servers.filter(s => (s.name || "").toLowerCase().includes(q.toLowerCase()));
   return (

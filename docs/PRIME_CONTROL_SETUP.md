@@ -58,6 +58,7 @@ Runs PRIME CONTROL on the same PC as the bot and uses the same local `database/b
 7. In the GitHub repo: enable **Pages → Source: GitHub Actions**, set Actions variable `PRIME_CONTROL_API_BASE=https://<machine>.<tailnet>.ts.net` (optional if workflow fallback is already right), then run the “Deploy PRIME CONTROL Frontend” workflow.
 
 Note: the PC and Tailscale must stay on while you use PRIME CONTROL from the web.
+Persistent login: the owner session is stored in the shared DB and the signed cookie lasts up to 1 year (refreshed while the dashboard is used), so you stay logged in across browser closes, backend restarts and PC reboots. Use the **Logout** button in the top bar or sidebar to revoke it.
 
 ### Option B: Cloud backend (HTTPS Python host)
 The backend cannot run on GitHub Pages. Deploy it to any Python host (Fly.io, Render, Railway, VPS, etc.) and set:

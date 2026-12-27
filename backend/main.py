@@ -63,7 +63,9 @@ async def lifespan(app: FastAPI):
 
     app.state.db = db
     app.state.runtime = st
-    app.state.sessions = SessionStore(web_settings.session_secret)
+    # Session store is persisted in the shared DB so login survives restarts.
+    app.state.sessions = SessionStore(web_settings.session_secret, db=db)
+    await app.state.sessions.ensure_schema()
     app.state.oauth_states = {}
     app.state.guild_perm_cache = {}
     app.state.login_limiter = RateLimiter(10, 60)
@@ -86,7 +88,7 @@ async def lifespan(app: FastAPI):
     async def cleanup_loop():
         while True:
             await asyncio.sleep(300)
-            app.state.sessions.cleanup()
+            await app.state.sessions.cleanup()
             now = time.time()
             expired = [k for k, v in list(app.state.oauth_states.items()) if now - v > 600]
             for k in expired:
