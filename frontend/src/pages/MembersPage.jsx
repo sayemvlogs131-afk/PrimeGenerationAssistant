@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useState } from "react";
+﻿import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Clock,
@@ -68,6 +68,7 @@ export default function MembersPage({ guildId }) {
 
   const [selected, setSelected] = useState(null);
   const [modalErr, setModalErr] = useState("");
+  const memberReq = useRef(0);
   const [roleToAdd, setRoleToAdd] = useState("");
   const [busy, setBusy] = useState("");
 
@@ -122,16 +123,26 @@ export default function MembersPage({ guildId }) {
     [guildId]
   );
 
+  function closeMember() {
+    memberReq.current += 1;
+    setSelected(null);
+    setModalErr("");
+  }
+
   async function openMember(userId) {
-    setSelected({ id: String(userId), loading: true, data: null });
+    const id = String(userId);
+    const reqId = ++memberReq.current;
+    setSelected({ id, loading: true, data: null });
     setModalErr("");
     setRoleToAdd("");
     try {
-      const data = await fetchMember(userId);
-      setSelected({ id: String(userId), loading: false, data });
+      const data = await fetchMember(id);
+      if (memberReq.current !== reqId) return;
+      setSelected((prev) => (prev && prev.id === id ? { id, loading: false, data } : prev));
     } catch (e) {
+      if (memberReq.current !== reqId) return;
       setSelected((prev) =>
-        prev && prev.id === String(userId) ? { ...prev, loading: false, data: null } : prev
+        prev && prev.id === id ? { ...prev, loading: false, data: null } : prev
       );
       setModalErr(e.message);
       toast.error(e.message);
@@ -139,11 +150,16 @@ export default function MembersPage({ guildId }) {
   }
 
   async function refreshSelected() {
-    if (!selected?.id) return;
+    const id = selected?.id;
+    if (!id) return;
+    const reqId = ++memberReq.current;
     try {
-      const data = await fetchMember(selected.id);
-      setSelected((prev) => (prev ? { ...prev, data } : prev));
+      const data = await fetchMember(id);
+      if (memberReq.current !== reqId) return;
+      setSelected((prev) => (prev && prev.id === id ? { ...prev, data, loading: false } : prev));
+      setModalErr("");
     } catch (e) {
+      if (memberReq.current !== reqId) return;
       setModalErr(e.message);
     }
   }
@@ -341,19 +357,13 @@ export default function MembersPage({ guildId }) {
             ? `${member.display_name || member.username} · ${member.id}`
             : `Member ${selected?.id || ""}`
         }
-        onClose={() => {
-          setSelected(null);
-          setModalErr("");
-        }}
+        onClose={closeMember}
         footer={
           <div className="row wrap">
             <button
               type="button"
               className="btn ghost"
-              onClick={() => {
-                setSelected(null);
-                setModalErr("");
-              }}
+              onClick={closeMember}
             >
               Close
             </button>

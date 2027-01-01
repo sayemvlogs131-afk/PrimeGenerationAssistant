@@ -44,6 +44,37 @@ def is_mod():
     return app_commands.check(predicate)
 
 
+def has_permissions(**required: bool):
+    """Require specific Discord permissions for a command.
+
+    Owners and server administrators bypass the check (matching Discord's
+    behaviour). Use this instead of the broader :func:`is_mod` for commands
+    that need a particular permission.
+    """
+    names = [name for name, needed in required.items() if needed]
+
+    async def predicate(interaction: discord.Interaction) -> bool:
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            raise app_commands.CheckFailure("This command can only be used in a server.")
+        if settings.owner_id and interaction.user.id == settings.owner_id:
+            return True
+        perms = interaction.user.guild_permissions
+        if perms.administrator:
+            return True
+        missing = [
+            name.replace("_", " ").title()
+            for name in names
+            if not getattr(perms, name, False)
+        ]
+        if missing:
+            raise app_commands.CheckFailure(
+                f"You need the {', '.join(missing)} permission to use this command."
+            )
+        return True
+
+    return app_commands.check(predicate)
+
+
 def guild_only():
     async def predicate(interaction: discord.Interaction) -> bool:
         if not interaction.guild:

@@ -373,12 +373,11 @@ class Giveaways(commands.Cog):
             (giveaway_id,),
         )
         users = [int(r["user_id"]) for r in rows]
+        if exclude:
+            # Never fall back to previous winners when rerolling.
+            users = [u for u in users if u not in exclude]
         if not users:
             return []
-        if exclude:
-            remaining = [u for u in users if u not in exclude]
-            if remaining:
-                users = remaining
         count = max(1, int(count))
         if len(users) <= count:
             random.shuffle(users)
@@ -868,6 +867,17 @@ class Giveaways(commands.Cog):
                 embed=error_embed("Invalid Channel", "Please choose a text channel."),
                 ephemeral=True,
             )
+        prize = (prize or "").strip()
+        if not prize:
+            return await interaction.response.send_message(
+                embed=error_embed("Prize Required", "Please provide a prize."),
+                ephemeral=True,
+            )
+        if len(prize) > 256:
+            return await interaction.response.send_message(
+                embed=error_embed("Prize Too Long", "Prize must be 256 characters or fewer."),
+                ephemeral=True,
+            )
 
         embed = base_embed(
             "🎉 Giveaway",
@@ -881,21 +891,38 @@ class Giveaways(commands.Cog):
         )
         embed.set_footer(text="ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ • Giveaway")
         await interaction.response.defer(ephemeral=True)
-        msg = await target.send(embed=embed, view=GiveawayView())
-        await self.bot.db.execute(
-            "INSERT INTO giveaways (guild_id, channel_id, message_id, host_id, prize, winners_count, ends_at, ended, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
-            (
-                interaction.guild.id,
-                target.id,
-                msg.id,
-                interaction.user.id,
-                prize,
-                winners,
-                ends_at.isoformat(),
-                _utcnow().isoformat(),
-            ),
-        )
+        try:
+            msg = await target.send(embed=embed, view=GiveawayView())
+        except discord.HTTPException as exc:
+            return await interaction.followup.send(
+                embed=error_embed("Could Not Post Giveaway", f"I couldn't post the giveaway in {target.mention}. Check my permissions. ({exc})"),
+                ephemeral=True,
+            )
+        try:
+            await self.bot.db.execute(
+                "INSERT INTO giveaways (guild_id, channel_id, message_id, host_id, prize, winners_count, ends_at, ended, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+                (
+                    interaction.guild.id,
+                    target.id,
+                    msg.id,
+                    interaction.user.id,
+                    prize,
+                    winners,
+                    ends_at.isoformat(),
+                    _utcnow().isoformat(),
+                ),
+            )
+        except Exception:
+            log.exception("Failed to save giveaway for message %s", msg.id)
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+            return await interaction.followup.send(
+                embed=error_embed("Could Not Save Giveaway", "I couldn't save that giveaway. Please try again."),
+                ephemeral=True,
+            )
         try:
             await msg.add_reaction(ENTRY_EMOJI)
         except discord.Forbidden:
@@ -1094,11 +1121,14 @@ class Giveaways(commands.Cog):
                         giveaway_id, max(1, int(row["winners_count"] or 1)), exclude=previous
                     )
                     if not winners:
-                        embed = warning_embed("No Entries", "There are no entries to reroll.")
+                        if previous:
+                            embed = warning_embed("No Eligible Entries", "There are no other entries to reroll (previous winners are excluded).")
+                        else:
+                            embed = warning_embed("No Entries", "There are no entries to reroll.")
                     else:
                         total = await self._entry_count(giveaway_id)
                         await self.bot.db.execute(
-                            "UPDATE giveaways SET winner_ids = ? WHERE id = ?",
+                            "UPDATE giveaways SET winner_ids = ? WHERE id = ? AND ended = 1",
                             (json.dumps(winners), giveaway_id),
                         )
                         guild = self.bot.get_guild(int(row["guild_id"]))
@@ -1152,13 +1182,9 @@ class Giveaways(commands.Cog):
                 ephemeral=True,
             )
         giveaway_id = int(row["id"])
-        async with self._lock_for(giveaway_id):
-            await self.bot.db.execute("DELETE FROM giveaway_entries WHERE giveaway_id = ?", (giveaway_id,))
-            await self.bot.db.execute("DELETE FROM giveaways WHERE id = ?", (giveaway_id,))
-            self._clear_retry(giveaway_id)
-        try:
-            channel = interaction.guild.get_channel(int(row["channel_id"])) if interaction.guild else None
-            if channel is not None and hasattr(channel, "fetch_message"):
+        channel = interaction.guild.get_channel(int(row["channel_id"])) if interaction.guild else None
+        if channel is not None and hasattr(channel, "fetch_message"):
+            try:
                 msg = await channel.fetch_message(mid)
                 await msg.edit(
                     embed=base_embed(
@@ -1167,8 +1193,19 @@ class Giveaways(commands.Cog):
                     ),
                     view=None,
                 )
-        except Exception:
-            pass
+            except discord.NotFound:
+                pass
+            except Exception:
+                log.warning("Could not update cancelled giveaway message %s", mid, exc_info=True)
+                return await interaction.response.send_message(
+                    embed=error_embed("Could Not Cancel", "I couldn't update the giveaway message right now. Please try again."),
+                    ephemeral=True,
+                )
+        async with self._lock_for(giveaway_id):
+            async with self.bot.db.transaction() as tx:
+                await tx.execute("DELETE FROM giveaway_entries WHERE giveaway_id = ?", (giveaway_id,))
+                await tx.execute("DELETE FROM giveaways WHERE id = ?", (giveaway_id,))
+            self._clear_retry(giveaway_id)
         await interaction.response.send_message(
             embed=success_embed("Giveaway Cancelled", "The giveaway has been cancelled."),
             ephemeral=True,

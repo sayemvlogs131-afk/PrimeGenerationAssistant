@@ -24,6 +24,8 @@ router = APIRouter(prefix="/tickets", tags=["tickets"])
 
 OWNER_CLOSED_ALLOW = PERM_VIEW_CHANNEL | PERM_READ_MESSAGE_HISTORY
 OWNER_OPEN_ALLOW = PERM_VIEW_CHANNEL | PERM_READ_MESSAGE_HISTORY | PERM_SEND_MESSAGES | PERM_EMBED_LINKS | PERM_ATTACH_FILES
+SEND_BITS = PERM_SEND_MESSAGES | PERM_EMBED_LINKS | PERM_ATTACH_FILES
+TRANSCRIPT_MAX_PAGES = 50  # 50 * 100 = 5,000 messages
 
 
 def _ticket_dict(row: Any) -> dict[str, Any]:
@@ -45,13 +47,23 @@ async def _get_ticket(request: Request, guild_id: int, ticket_id: int) -> Any:
     return row
 
 
+def _owner_overwrite_bits(old_allow: int, old_deny: int, *, closed: bool) -> tuple[int, int]:
+    """Adjust only the bits needed for ticket state, preserving unrelated permissions."""
+    if closed:
+        allow = (old_allow | OWNER_CLOSED_ALLOW) & ~SEND_BITS
+        deny = (old_deny | PERM_SEND_MESSAGES) & ~OWNER_CLOSED_ALLOW
+    else:
+        allow = old_allow | OWNER_OPEN_ALLOW
+        deny = old_deny & ~(OWNER_OPEN_ALLOW | PERM_SEND_MESSAGES)
+    return allow, deny
+
+
 async def _update_owner_overwrite(
     request: Request,
     channel_id: int,
     owner_id: int,
     *,
-    allow: int,
-    deny: int,
+    closed: bool,
     new_name: str | None = None,
     reason: str,
 ) -> None:
@@ -60,22 +72,27 @@ async def _update_owner_overwrite(
         channel = await api.get_channel(channel_id)
     except HTTPException as exc:
         if exc.status_code == 404:
-            return
+            return  # Channel was deleted; allow the local ticket state to be updated.
         raise
     overwrites = list(channel.get("permission_overwrites") or [])
     updated = False
-    new_overwrites = []
+    new_overwrites: list[dict[str, Any]] = []
     for item in overwrites:
+        if not isinstance(item, dict):
+            continue
         if str(item.get("type")) == "1" and str(item.get("id")) == str(owner_id):
-            new_overwrites.append({
-                **item,
-                "allow": str(allow),
-                "deny": str(deny),
-            })
+            try:
+                old_allow = int(item.get("allow") or 0)
+                old_deny = int(item.get("deny") or 0)
+            except (TypeError, ValueError):
+                old_allow = old_deny = 0
+            allow, deny = _owner_overwrite_bits(old_allow, old_deny, closed=closed)
+            new_overwrites.append({**item, "allow": str(allow), "deny": str(deny)})
             updated = True
         else:
             new_overwrites.append(item)
     if not updated:
+        allow, deny = _owner_overwrite_bits(0, 0, closed=closed)
         new_overwrites.append({
             "id": str(owner_id),
             "type": 1,
@@ -143,7 +160,7 @@ async def post_panel(
                 "inline": False,
             }
         ],
-        "footer": {"text": "PRIME GENERATION ASSISTANT • Ticket System"},
+        "footer": {"text": "ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ • Ticket System"},
     }
     components = [
         {
@@ -160,10 +177,26 @@ async def post_panel(
         }
     ]
     msg = await request.app.state.discord.send_message(channel_id, {"embeds": [embed], "components": components})
+    message_id = int(msg["id"])
     db = request.app.state.db
-    await db.set_guild_setting(guild_id, "ticket_panel_channel_id", channel_id)
-    await db.set_guild_setting(guild_id, "ticket_panel_message_id", int(msg["id"]))
-    return {"ok": True, "message_id": str(msg["id"]), "channel_id": str(channel_id), "channel_name": channel.get("name")}
+    try:
+        await db.set_guild_settings(
+            guild_id,
+            {
+                "ticket_panel_channel_id": channel_id,
+                "ticket_panel_message_id": message_id,
+            },
+        )
+    except Exception:
+        # Avoid leaving an orphaned panel message when the settings write fails.
+        try:
+            await request.app.state.discord.delete_message(
+                channel_id, message_id, reason="PRIME CONTROL: panel save failed"
+            )
+        except Exception:
+            pass
+        raise
+    return {"ok": True, "message_id": str(message_id), "channel_id": str(channel_id), "channel_name": channel.get("name")}
 
 
 @router.post("/{guild_id}/{ticket_id}/claim")
@@ -180,9 +213,19 @@ async def claim_ticket(
     current = row["claimed_by"]
     if current and int(current) != int(session.user_id):
         raise HTTPException(status_code=409, detail=f"Already claimed by <@{current}>")
-    await request.app.state.db.execute(
-        "UPDATE tickets SET claimed_by=? WHERE id=?", (session.user_id, ticket_id)
+    db = request.app.state.db
+    # Conditional UPDATE prevents two staff members claiming the ticket at once.
+    cur = await db.execute(
+        "UPDATE tickets SET claimed_by=? WHERE guild_id=? AND id=? AND status='open' "
+        "AND (claimed_by IS NULL OR claimed_by=?)",
+        (session.user_id, guild_id, ticket_id, session.user_id),
     )
+    if getattr(cur, "rowcount", 1) == 0:
+        fresh = await _get_ticket(request, guild_id, ticket_id)
+        if fresh["status"] != "open":
+            raise HTTPException(status_code=400, detail="Closed tickets cannot be claimed")
+        if fresh["claimed_by"] and int(fresh["claimed_by"]) != int(session.user_id):
+            raise HTTPException(status_code=409, detail=f"Already claimed by <@{fresh['claimed_by']}>")
     return {"ok": True, "claimed_by": str(session.user_id)}
 
 
@@ -200,35 +243,33 @@ async def close_ticket(
     channel_id = int(row["channel_id"])
     owner_id = int(row["owner_id"])
     number = int(row["ticket_number"])
-    try:
-        await _update_owner_overwrite(
-            request,
-            channel_id,
-            owner_id,
-            allow=OWNER_CLOSED_ALLOW,
-            deny=PERM_SEND_MESSAGES,
-            new_name=f"closed-{number:04d}",
-            reason="PRIME CONTROL: close ticket",
-        )
-        try:
-            await request.app.state.discord.send_message(
-                channel_id,
-                {
-                    "embeds": [{
-                        "title": "Ticket Closed",
-                        "description": f"Closed by <@{session.user_id}> via PRIME CONTROL.",
-                        "color": 0x2ECC71,
-                    }]
-                },
-            )
-        except HTTPException:
-            pass
-    except HTTPException:
-        raise
-    await request.app.state.db.execute(
-        "UPDATE tickets SET status='closed', closed_at=? WHERE id=?",
-        (datetime.now(UTC).isoformat(), ticket_id),
+    await _update_owner_overwrite(
+        request,
+        channel_id,
+        owner_id,
+        closed=True,
+        new_name=f"closed-{number:04d}",
+        reason="PRIME CONTROL: close ticket",
     )
+    try:
+        await request.app.state.discord.send_message(
+            channel_id,
+            {
+                "embeds": [{
+                    "title": "Ticket Closed",
+                    "description": f"Closed by <@{session.user_id}> via PRIME CONTROL.",
+                    "color": 0x2ECC71,
+                }]
+            },
+        )
+    except HTTPException:
+        pass
+    cur = await request.app.state.db.execute(
+        "UPDATE tickets SET status='closed', closed_at=? WHERE guild_id=? AND id=? AND status='open'",
+        (datetime.now(UTC).isoformat(), guild_id, ticket_id),
+    )
+    if getattr(cur, "rowcount", 1) == 0:
+        raise HTTPException(status_code=409, detail="Ticket was already closed")
     return {"ok": True, "status": "closed"}
 
 
@@ -250,14 +291,16 @@ async def reopen_ticket(
         request,
         channel_id,
         owner_id,
-        allow=OWNER_OPEN_ALLOW,
-        deny=0,
+        closed=False,
         new_name=f"ticket-{number:04d}",
         reason="PRIME CONTROL: reopen ticket",
     )
-    await request.app.state.db.execute(
-        "UPDATE tickets SET status='open', closed_at=NULL WHERE id=?", (ticket_id,)
+    cur = await request.app.state.db.execute(
+        "UPDATE tickets SET status='open', closed_at=NULL WHERE guild_id=? AND id=? AND status='closed'",
+        (guild_id, ticket_id),
     )
+    if getattr(cur, "rowcount", 1) == 0:
+        raise HTTPException(status_code=409, detail="Ticket was already reopened")
     try:
         await request.app.state.discord.send_message(
             channel_id,
@@ -285,14 +328,21 @@ async def ticket_transcript(
     api = request.app.state.discord
     messages: list[dict[str, Any]] = []
     before = None
-    for _ in range(5):
+    truncated = False
+    for page in range(TRANSCRIPT_MAX_PAGES):
         batch = await api.get_messages(int(row["channel_id"]), limit=100, before=before)
-        if not batch:
+        if not isinstance(batch, list) or not batch:
             break
         messages.extend(batch)
         if len(batch) < 100:
             break
-        before = str(batch[-1].get("id"))
+        last_id = str(batch[-1].get("id") or "")
+        if not last_id or last_id == before:
+            break
+        if page == TRANSCRIPT_MAX_PAGES - 1:
+            truncated = True
+            break
+        before = last_id
     messages.reverse()
     lines = [
         f"Transcript for ticket #{int(row['ticket_number']):04d}",
@@ -301,8 +351,10 @@ async def ticket_transcript(
         f"Owner ID: {row['owner_id']}",
         f"Status: {row['status']}",
         f"Generated: {datetime.now(UTC).isoformat()}",
-        "=" * 60,
     ]
+    if truncated:
+        lines.append(f"NOTE: Transcript truncated to the most recent {TRANSCRIPT_MAX_PAGES * 100} messages.")
+    lines.append("=" * 60)
     for msg in messages:
         author = msg.get("author") or {}
         ts = str(msg.get("timestamp") or "")[:19].replace("T", " ")
@@ -316,4 +368,9 @@ async def ticket_transcript(
             if title or desc:
                 lines.append(f"  [Embed] {title} {desc[:300]}".rstrip())
     safe_num = re.sub(r"[^0-9]", "", str(row["ticket_number"])) or str(ticket_id)
-    return {"filename": f"ticket-{int(safe_num):04d}.txt", "transcript": "\n".join(lines), "message_count": len(messages)}
+    return {
+        "filename": f"ticket-{int(safe_num):04d}.txt",
+        "transcript": "\n".join(lines),
+        "message_count": len(messages),
+        "truncated": truncated,
+    }

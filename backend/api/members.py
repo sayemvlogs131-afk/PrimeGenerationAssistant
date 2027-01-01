@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from backend.config import web_settings
 from backend.security.deps import require_csrf
 from backend.security.guild import get_authorized_guild
+from backend.services.webhook_sender import build_avatar_url
 from backend.utils.rest_helpers import assert_member_role_editable, assert_role_manageable, parse_id
 
 router = APIRouter(prefix="/members", tags=["members"])
@@ -16,7 +17,12 @@ def _member_row(m: dict[str, Any]) -> dict[str, Any]:
     user = m.get("user") or {}
     avatar = user.get("avatar")
     uid = user.get("id")
-    avatar_url = f"https://cdn.discordapp.com/avatars/{uid}/{avatar}.png?size=128" if avatar and uid else None
+    avatar_url = None
+    if avatar and uid:
+        try:
+            avatar_url = build_avatar_url(int(uid), str(avatar))
+        except (TypeError, ValueError):
+            avatar_url = None
     return {
         "id": str(uid),
         "username": user.get("username"),
@@ -55,8 +61,7 @@ def _warning_row(row: Any) -> dict[str, Any]:
 async def list_members(guild_id: int, request: Request, q: str = "", limit: int = 50, guild=Depends(get_authorized_guild)):
     limit = max(1, min(100, limit))
     q = (q or "").strip().lower()
-    # REST list (max 1000 per call). For this bot's server this is fine.
-    members = await request.app.state.discord.get_members(guild_id, limit=1000)
+    members = await request.app.state.discord.get_all_members(guild_id)
     rows = [_member_row(m) for m in members]
     if q:
         rows = [
@@ -74,8 +79,10 @@ async def list_members(guild_id: int, request: Request, q: str = "", limit: int 
 async def get_member(guild_id: int, user_id: int, request: Request, guild=Depends(get_authorized_guild)):
     try:
         m = await request.app.state.discord.get_member(guild_id, user_id)
-    except HTTPException:
-        raise HTTPException(status_code=404, detail="Member not found")
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Member not found") from exc
+        raise
     warnings = await request.app.state.db.get_warnings(guild_id, user_id)
     cases = await request.app.state.db.fetchall(
         "SELECT * FROM mod_cases WHERE guild_id=? AND user_id=? ORDER BY id DESC LIMIT 20",

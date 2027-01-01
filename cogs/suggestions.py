@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import discord
@@ -11,7 +12,10 @@ from utils.embeds import (
     base_embed,
     error_embed,
     success_embed,
+    warning_embed,
 )
+
+log = logging.getLogger("prime-bot")
 
 SUGGEST_UP = "pg:suggest:up"
 SUGGEST_DOWN = "pg:suggest:down"
@@ -87,11 +91,22 @@ class Suggestions(commands.Cog):
         embed.add_field(name="Status", value="🟡 Pending", inline=True)
         embed.add_field(name="Votes", value="👍 0 | 👎 0", inline=True)
         embed.set_footer(text="ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ • Suggestion")
-        msg = await channel.send(embed=embed, view=SuggestionView())
-        await self.bot.db.execute(
-            "INSERT INTO suggestions (guild_id, channel_id, message_id, author_id, content, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-            (interaction.guild.id, channel.id, msg.id, interaction.user.id, content, datetime.now(UTC).isoformat())
-        )
+        try:
+            msg = await channel.send(embed=embed, view=SuggestionView())
+        except discord.HTTPException as exc:
+            return await interaction.response.send_message(embed=error_embed("Could Not Post Suggestion", f"I couldn't post in {channel.mention}. ({exc})"), ephemeral=True)
+        try:
+            await self.bot.db.execute(
+                "INSERT INTO suggestions (guild_id, channel_id, message_id, author_id, content, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                (interaction.guild.id, channel.id, msg.id, interaction.user.id, content, datetime.now(UTC).isoformat())
+            )
+        except Exception:
+            log.exception("Failed to save suggestion for message %s", msg.id)
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+            return await interaction.response.send_message(embed=error_embed("Suggestion Failed", "I couldn't save your suggestion. Please try again."), ephemeral=True)
         await interaction.response.send_message(embed=success_embed("Suggestion Submitted", f"Your suggestion was posted in {channel.mention}."), ephemeral=True)
 
     async def _refresh_counts(self, suggestion_id: int, message: discord.Message, status: str | None = None, reason: str | None = None, reviewer: discord.Member | None = None):
@@ -103,15 +118,18 @@ class Suggestions(commands.Cog):
         upc = int(up["c"]) if up else 0
         downc = int(down["c"]) if down else 0
         status = status or row["status"]
+        if reason is None:
+            reason = row["reason"]
+        reviewer_id = reviewer.id if reviewer is not None else row["reviewed_by"]
         status_map = {"pending": "🟡 Pending", "approved": "✅ Approved", "denied": "❌ Denied", "considered": "🔎 Considered"}
         embed = base_embed("💡 Suggestion", row["content"])
         embed.add_field(name="Author", value=f"<@{row['author_id']}>", inline=True)
         embed.add_field(name="Status", value=status_map.get(status, status), inline=True)
         embed.add_field(name="Votes", value=f"👍 {upc} | 👎 {downc}", inline=True)
         if reason:
-            embed.add_field(name="Staff Note", value=reason[:1000], inline=False)
-        if reviewer:
-            embed.add_field(name="Reviewed By", value=reviewer.mention, inline=True)
+            embed.add_field(name="Staff Note", value=str(reason)[:1000], inline=False)
+        if reviewer_id:
+            embed.add_field(name="Reviewed By", value=f"<@{int(reviewer_id)}>", inline=True)
         try:
             await message.edit(embed=embed, view=SuggestionView())
         except Exception:
@@ -123,6 +141,8 @@ class Suggestions(commands.Cog):
         row = await self.bot.db.fetchone("SELECT * FROM suggestions WHERE message_id = ?", (interaction.message.id,))
         if not row:
             return await interaction.response.send_message(embed=error_embed("Not Found", "This suggestion is not in the database."), ephemeral=True)
+        if row["status"] != "pending":
+            return await interaction.response.send_message(embed=warning_embed("Voting Closed", "Voting is closed because this suggestion has already been reviewed."), ephemeral=True)
         await self.bot.db.execute(
             "INSERT INTO suggestion_votes (suggestion_id, user_id, vote) VALUES (?, ?, ?) "
             "ON CONFLICT(suggestion_id, user_id) DO UPDATE SET vote=excluded.vote",

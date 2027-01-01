@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from backend.api.settings import serialize_settings
 from backend.config import web_settings
 from backend.security.guild import get_authorized_guild
+from backend.services.webhook_sender import guild_icon_url
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -123,8 +124,7 @@ async def overview(
     voice_channels = sum(1 for c in channels if c.get("type") in (2, 13))
     categories = sum(1 for c in channels if c.get("type") == 4)
 
-    icon = guild.get("icon")
-    icon_url = f"https://cdn.discordapp.com/icons/{guild_id}/{icon}.png?size=128" if icon else None
+    icon_url = guild_icon_url(guild_id, guild.get("icon"), 128)
 
     return {
         "guild": {

@@ -16,7 +16,11 @@ async def get_session(request: Request) -> Session:
 
 
 def require_owner(session: Session = Depends(get_session)) -> Session:
-    if web_settings.owner_discord_id and session.user_id != web_settings.owner_discord_id:
+    owner_id = web_settings.owner_discord_id
+    if not owner_id:
+        # Fail closed: never treat an unset owner configuration as "allow all".
+        raise HTTPException(status_code=403, detail="Owner account is not configured")
+    if session.user_id != owner_id:
         raise HTTPException(status_code=403, detail="ACCESS DENIED")
     return session
 

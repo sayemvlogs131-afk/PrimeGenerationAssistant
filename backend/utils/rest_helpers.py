@@ -15,15 +15,37 @@ TEXT_CHANNEL_TYPES = {0, 5, 10, 11, 12}  # text, announcement, thread variants
 VOICE_CHANNEL_TYPES = {2, 13}
 CATEGORY_TYPE = 4
 
+_TRUE_VALUES = {"1", "true", "yes", "on"}
+_FALSE_VALUES = {"0", "false", "no", "off"}
+
+
+_MAX_SQLITE_INT = 9_223_372_036_854_775_807
+
 
 def parse_id(value: Any, field: str = "id") -> int:
+    if isinstance(value, bool):
+        raise HTTPException(status_code=400, detail=f"Invalid {field}")
     try:
         parsed = int(str(value).strip())
-        if parsed <= 0:
+        if parsed <= 0 or parsed > _MAX_SQLITE_INT:
             raise ValueError
         return parsed
     except Exception:
         raise HTTPException(status_code=400, detail=f"Invalid {field}")
+
+
+def parse_bool(value: Any, field: str = "value") -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in _TRUE_VALUES:
+            return True
+        if lowered in _FALSE_VALUES:
+            return False
+    raise HTTPException(status_code=400, detail=f"{field} must be true or false")
 
 
 async def get_bot_member(request: Request, guild_id: int) -> dict[str, Any]:
@@ -32,6 +54,17 @@ async def get_bot_member(request: Request, guild_id: int) -> dict[str, Any]:
     if not bot_id:
         raise HTTPException(status_code=503, detail="Bot identity is not available yet")
     return await request.app.state.discord.get_member(guild_id, int(bot_id))
+
+
+async def require_bot_member(request: Request, guild_id: int) -> dict[str, Any]:
+    try:
+        return await get_bot_member(request, guild_id)
+    except HTTPException as exc:
+        # Preserve transient/rate-limit/server errors; only translate a
+        # missing bot membership (or missing identity) into an availability error.
+        if exc.status_code == 429 or exc.status_code >= 500:
+            raise
+        raise HTTPException(status_code=503, detail="Bot is not available in this server") from exc
 
 
 def role_color_hex(value: Any) -> str:
@@ -58,10 +91,7 @@ async def assert_role_manageable(request: Request, guild_id: int, role_id: int) 
         raise HTTPException(status_code=400, detail="That role is managed by an integration")
 
     roles = await request.app.state.discord.get_guild_roles(guild_id)
-    try:
-        bot_member = await get_bot_member(request, guild_id)
-    except HTTPException:
-        bot_member = {}
+    bot_member = await require_bot_member(request, guild_id)
     bot_role_ids = {str(r) for r in (bot_member.get("roles") or [])}
     bot_top = max(
         (int(r.get("position") or 0) for r in roles if str(r.get("id")) in bot_role_ids),
@@ -80,14 +110,13 @@ async def assert_member_role_editable(request: Request, guild_id: int, user_id: 
         raise HTTPException(status_code=403, detail="Cannot change the bot's own roles")
     try:
         target = await request.app.state.discord.get_member(guild_id, user_id)
-    except HTTPException:
-        raise HTTPException(status_code=404, detail="Member not found in this server")
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Member not found in this server") from exc
+        raise
     if target.get("user", {}).get("bot") and int(target.get("user", {}).get("id") or 0) == bot_id:
         raise HTTPException(status_code=403, detail="Cannot change the bot's own roles")
-    try:
-        bot_member = await get_bot_member(request, guild_id)
-    except HTTPException:
-        return target
+    bot_member = await require_bot_member(request, guild_id)
     roles = await request.app.state.discord.get_guild_roles(guild_id)
     role_pos = {str(r.get("id")): int(r.get("position") or 0) for r in roles}
     bot_top = max((role_pos.get(str(rid), 0) for rid in (bot_member.get("roles") or [])), default=0)
@@ -98,11 +127,22 @@ async def assert_member_role_editable(request: Request, guild_id: int, user_id: 
 
 
 async def get_channel_from_guild(request: Request, guild_id: int, channel_id: int) -> dict[str, Any]:
-    channels = await request.app.state.discord.get_guild_channels(guild_id)
+    discord = request.app.state.discord
+    channels = await discord.get_guild_channels(guild_id)
     for channel in channels:
         if str(channel.get("id")) == str(channel_id):
             return channel
-    raise HTTPException(status_code=404, detail="Channel not found in this server")
+    # Threads are not returned by GET /guilds/{id}/channels, so resolve them
+    # directly and verify they still belong to this guild.
+    try:
+        channel = await discord.get_channel(channel_id)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Channel not found in this server") from exc
+        raise
+    if not isinstance(channel, dict) or str(channel.get("guild_id") or "") != str(guild_id):
+        raise HTTPException(status_code=404, detail="Channel not found in this server")
+    return channel
 
 
 async def validate_setting_ids(

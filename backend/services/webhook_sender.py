@@ -12,11 +12,17 @@ THREAD_CHANNEL_TYPES = {10, 11, 12}
 
 
 def _avatar_extension(avatar_hash: str) -> str:
-    return "gif" if avatar_hash.startswith("a_") else "png"
+    return "gif" if str(avatar_hash).startswith("a_") else "png"
 
 
 def default_avatar_url(user_id: int) -> str:
     return f"https://cdn.discordapp.com/embed/avatars/{(int(user_id) >> 22) % 6}.png"
+
+
+def guild_icon_url(guild_id: int | str, icon: str | None, size: int = 128) -> str | None:
+    if not icon:
+        return None
+    return f"https://cdn.discordapp.com/icons/{guild_id}/{icon}.{_avatar_extension(icon)}?size={int(size)}"
 
 
 def build_avatar_url(
@@ -97,6 +103,30 @@ def _webhook_target(channel: dict[str, Any]) -> tuple[int, str | None]:
     return channel_id, None
 
 
+def _bot_identity_ids(request: Request) -> set[str]:
+    ids: set[str] = set()
+    bot_user = getattr(getattr(request.app.state, "runtime", None), "bot_user", None) or {}
+    if bot_user.get("id"):
+        ids.add(str(bot_user["id"]))
+    client_id = getattr(getattr(request.app.state, "discord", None), "client_id", "") or ""
+    if str(client_id).isdigit():
+        ids.add(str(client_id))
+    return ids
+
+
+def _webhook_is_owned_by_bot(webhook: dict[str, Any], bot_ids: set[str]) -> bool:
+    """Reject a same-named webhook that clearly belongs to another application."""
+    if not bot_ids:
+        return True
+    app_id = webhook.get("application_id")
+    if app_id and str(app_id) not in bot_ids:
+        return False
+    owner = webhook.get("user")
+    if isinstance(owner, dict) and owner.get("id") and str(owner["id"]) not in bot_ids:
+        return False
+    return True
+
+
 async def _find_or_create_webhook(
     request: Request,
     channel_id: int,
@@ -109,11 +139,15 @@ async def _find_or_create_webhook(
         if exc.status_code == 403:
             raise _permission_error(channel_label) from exc
         raise
+    bot_ids = _bot_identity_ids(request)
     for webhook in webhooks or []:
+        if not isinstance(webhook, dict):
+            continue
         if (
             str(webhook.get("name") or "") == WEBHOOK_NAME
             and int(webhook.get("type") or 1) == 1
             and webhook.get("token")
+            and _webhook_is_owned_by_bot(webhook, bot_ids)
         ):
             return webhook, False
     try:

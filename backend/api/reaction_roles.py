@@ -36,9 +36,41 @@ def _emoji_payload(raw: Any) -> dict[str, Any] | None:
     if m:
         return {"name": m.group(2), "id": m.group(3), "animated": bool(m.group(1))}
     value = value.strip(":")
+    if not value:
+        return None
     if len(value) > 64:
         raise HTTPException(status_code=400, detail="Emoji name must be 64 characters or fewer")
     return {"name": value}
+
+
+def _clean_emoji(raw: Any) -> str | None:
+    """Validate an emoji before storing it (never truncate custom tags)."""
+    if raw is None:
+        return None
+    value = str(raw).strip()
+    if not value:
+        return None
+    if len(value) > 200:
+        raise HTTPException(status_code=400, detail="Emoji value is too long")
+    m = CUSTOM_EMOJI_RE.match(value)
+    if m:
+        if len(m.group(2)) > 64:
+            raise HTTPException(status_code=400, detail="Emoji name must be 64 characters or fewer")
+        return value
+    stripped = value.strip(":")
+    if not stripped:
+        return None
+    if any(ch.isspace() for ch in stripped):
+        raise HTTPException(status_code=400, detail="Invalid emoji")
+    _emoji_payload(stripped)
+    return stripped
+
+
+def _stored_emoji_payload(raw: Any) -> dict[str, Any] | None:
+    try:
+        return _emoji_payload(raw)
+    except HTTPException:
+        return None
 
 
 def _panel_embed(title: str, description: str) -> dict[str, Any]:
@@ -63,7 +95,7 @@ def _components_for_panel(message_id: int, panel_row: Any, role_rows: list[Any])
                 "value": str(row["role_id"]),
                 "description": "Toggle this role",
             }
-            emoji = _emoji_payload(row["emoji"])
+            emoji = _stored_emoji_payload(row["emoji"])
             if emoji:
                 opt["emoji"] = emoji
             options.append(opt)
@@ -93,7 +125,7 @@ def _components_for_panel(message_id: int, panel_row: Any, role_rows: list[Any])
             "label": str(row["label"] or f"Role {row['role_id']}")[:80],
             "custom_id": f"pg:rr:{message_id}:{row['role_id']}",
         }
-        emoji = _emoji_payload(row["emoji"])
+        emoji = _stored_emoji_payload(row["emoji"])
         if emoji:
             btn["emoji"] = emoji
         buttons.append(btn)
@@ -117,16 +149,40 @@ async def _panel_rows(request: Request, guild_id: int, message_id: int) -> tuple
     return panel, roles
 
 
-async def _sync_message_components(request: Request, guild_id: int, message_id: int) -> bool:
+async def _edit_panel_message(
+    request: Request,
+    channel_id: int,
+    message_id: int,
+    payload: dict[str, Any],
+    *,
+    allow_missing: bool = False,
+) -> bool:
+    try:
+        await request.app.state.discord.edit_message(channel_id, message_id, payload)
+        return True
+    except HTTPException as exc:
+        if exc.status_code == 404 and allow_missing:
+            return False
+        if exc.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail="The role panel message no longer exists in Discord",
+            ) from exc
+        if exc.status_code == 403:
+            raise HTTPException(
+                status_code=403,
+                detail="I cannot edit the role panel message. Check my permissions in that channel.",
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not update the role panel message: {exc.detail}",
+        ) from exc
+
+
+async def _sync_message_components(request: Request, guild_id: int, message_id: int) -> None:
     panel, roles = await _panel_rows(request, guild_id, message_id)
     components = _components_for_panel(message_id, panel, roles)
-    try:
-        await request.app.state.discord.edit_message(
-            int(panel["channel_id"]), message_id, {"components": components}
-        )
-        return True
-    except HTTPException:
-        return False
+    await _edit_panel_message(request, int(panel["channel_id"]), message_id, {"components": components})
 
 
 async def _validate_panel_role(request: Request, guild_id: int, role_id: int) -> None:
@@ -205,6 +261,8 @@ async def create_panel(
     raw_roles = payload.get("roles") or []
     if not isinstance(raw_roles, list):
         raise HTTPException(status_code=400, detail="roles must be a list")
+    if not raw_roles:
+        raise HTTPException(status_code=400, detail="Add at least one role to the panel")
     if len(raw_roles) > MAX_PANEL_ROLES:
         raise HTTPException(status_code=400, detail=f"A panel can hold at most {MAX_PANEL_ROLES} roles")
     cleaned_roles: list[dict[str, Any]] = []
@@ -217,13 +275,12 @@ async def create_panel(
             raise HTTPException(status_code=400, detail=f"Role {role_id} is duplicated in this panel")
         seen.add(role_id)
         await _validate_panel_role(request, guild_id, role_id)
-        emoji = str(item.get("emoji") or "").strip()[:64]
-        _emoji_payload(emoji or None)
+        emoji = _clean_emoji(item.get("emoji"))
         cleaned_roles.append(
             {
                 "role_id": role_id,
                 "label": str(item.get("label") or f"Role {role_id}").strip()[:80] or f"Role {role_id}",
-                "emoji": emoji or None,
+                "emoji": emoji,
                 "style": _style_value(item.get("style")),
             }
         )
@@ -233,35 +290,38 @@ async def create_panel(
     embed = _panel_embed(title, description)
     msg = await api.send_message(channel_id, {"embeds": [embed]})
     message_id = int(msg["id"])
-    now = None  # table has no created_at; kept schema-compatible
     try:
-        await db.execute(
-            "INSERT INTO reaction_roles (guild_id, channel_id, message_id, role_id, emoji, label, style, mode, custom_id) "
-            "VALUES (?, ?, ?, 0, NULL, '__panel__', NULL, ?, ?)",
-            (guild_id, channel_id, message_id, mode, f"panel:{message_id}"),
-        )
-        for item in cleaned_roles:
-            await db.execute(
+        async with db.transaction() as tx:
+            await tx.execute(
                 "INSERT INTO reaction_roles (guild_id, channel_id, message_id, role_id, emoji, label, style, mode, custom_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    guild_id,
-                    channel_id,
-                    message_id,
-                    item["role_id"],
-                    item["emoji"],
-                    item["label"],
-                    item["style"],
-                    mode,
-                    f"pg:rr:{message_id}:{item['role_id']}",
-                ),
+                "VALUES (?, ?, ?, 0, NULL, '__panel__', NULL, ?, ?)",
+                (guild_id, channel_id, message_id, mode, f"panel:{message_id}"),
             )
+            for item in cleaned_roles:
+                await tx.execute(
+                    "INSERT INTO reaction_roles (guild_id, channel_id, message_id, role_id, emoji, label, style, mode, custom_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        guild_id,
+                        channel_id,
+                        message_id,
+                        item["role_id"],
+                        item["emoji"],
+                        item["label"],
+                        item["style"],
+                        mode,
+                        f"pg:rr:{message_id}:{item['role_id']}",
+                    ),
+                )
         panel, roles = await _panel_rows(request, guild_id, message_id)
         components = _components_for_panel(message_id, panel, roles)
         if components:
-            await api.edit_message(channel_id, message_id, {"components": components})
+            await _edit_panel_message(request, channel_id, message_id, {"components": components})
     except Exception as exc:
-        await db.execute("DELETE FROM reaction_roles WHERE guild_id=? AND message_id=?", (guild_id, message_id))
+        try:
+            await db.execute("DELETE FROM reaction_roles WHERE guild_id=? AND message_id=?", (guild_id, message_id))
+        except Exception:
+            pass
         try:
             await api.delete_message(channel_id, message_id, reason="PRIME CONTROL: rollback failed role panel")
         except Exception:
@@ -277,7 +337,6 @@ async def create_panel(
         "channel_name": channel.get("name"),
         "mode": mode,
         "role_count": len(cleaned_roles),
-        "_": now,
     }
 
 
@@ -297,11 +356,11 @@ async def add_panel_role(
     if any(int(r["role_id"]) == role_id for r in roles):
         raise HTTPException(status_code=409, detail="That role is already on this panel")
     await _validate_panel_role(request, guild_id, role_id)
-    emoji = str(payload.get("emoji") or "").strip()[:64] or None
-    _emoji_payload(emoji)
+    emoji = _clean_emoji(payload.get("emoji"))
     label = str(payload.get("label") or f"Role {role_id}").strip()[:80] or f"Role {role_id}"
     style = _style_value(payload.get("style"))
-    await request.app.state.db.execute(
+    db = request.app.state.db
+    await db.execute(
         "INSERT INTO reaction_roles (guild_id, channel_id, message_id, role_id, emoji, label, style, mode, custom_id) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
@@ -316,8 +375,19 @@ async def add_panel_role(
             f"pg:rr:{message_id}:{role_id}",
         ),
     )
-    updated = await _sync_message_components(request, guild_id, message_id)
-    return {"ok": True, "message_updated": updated}
+    try:
+        await _sync_message_components(request, guild_id, message_id)
+    except Exception:
+        # Keep the saved panel consistent with what Discord actually displays.
+        try:
+            await db.execute(
+                "DELETE FROM reaction_roles WHERE guild_id=? AND message_id=? AND role_id=?",
+                (guild_id, message_id, role_id),
+            )
+        except Exception:
+            pass
+        raise
+    return {"ok": True, "message_updated": True}
 
 
 @router.delete("/{guild_id}/panels/{message_id}/roles/{role_id}")
@@ -330,14 +400,37 @@ async def remove_panel_role(
     _=Depends(require_csrf),
 ):
     panel, roles = await _panel_rows(request, guild_id, message_id)
-    if not any(int(r["role_id"]) == role_id for r in roles):
+    target = next((r for r in roles if int(r["role_id"]) == role_id), None)
+    if target is None:
         raise HTTPException(status_code=404, detail="Role is not on this panel")
-    await request.app.state.db.execute(
+    db = request.app.state.db
+    await db.execute(
         "DELETE FROM reaction_roles WHERE guild_id=? AND message_id=? AND role_id=?",
         (guild_id, message_id, role_id),
     )
-    updated = await _sync_message_components(request, guild_id, message_id)
-    return {"ok": True, "message_updated": updated}
+    try:
+        await _sync_message_components(request, guild_id, message_id)
+    except Exception:
+        try:
+            await db.execute(
+                "INSERT INTO reaction_roles (guild_id, channel_id, message_id, role_id, emoji, label, style, mode, custom_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    guild_id,
+                    int(target["channel_id"]),
+                    int(target["message_id"]),
+                    int(target["role_id"]),
+                    target["emoji"],
+                    target["label"],
+                    target["style"],
+                    target["mode"],
+                    target["custom_id"],
+                ),
+            )
+        except Exception:
+            pass
+        raise
+    return {"ok": True, "message_updated": True}
 
 
 @router.delete("/{guild_id}/panels/{message_id}")
@@ -348,28 +441,25 @@ async def delete_panel(
     guild=Depends(get_authorized_guild),
     _=Depends(require_csrf),
 ):
-    panel, roles = await _panel_rows(request, guild_id, message_id)
+    panel, _roles = await _panel_rows(request, guild_id, message_id)
+    message_updated = await _edit_panel_message(
+        request,
+        int(panel["channel_id"]),
+        message_id,
+        {
+            "components": [],
+            "embeds": [
+                {
+                    "title": "🎭 Role Panel Disabled",
+                    "description": "This role panel is no longer active. Contact a server admin if you need roles changed.",
+                    "color": 0x5B7CFA,
+                    "footer": {"text": "ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ • Role Panel"},
+                }
+            ],
+        },
+        allow_missing=True,
+    )
     await request.app.state.db.execute(
         "DELETE FROM reaction_roles WHERE guild_id=? AND message_id=?", (guild_id, message_id)
     )
-    message_updated = False
-    try:
-        await request.app.state.discord.edit_message(
-            int(panel["channel_id"]),
-            message_id,
-            {
-                "components": [],
-                "embeds": [
-                    {
-                        "title": "🎭 Role Panel Disabled",
-                        "description": "This role panel is no longer active. Contact a server admin if you need roles changed.",
-                        "color": 0x5B7CFA,
-                        "footer": {"text": "ᴘʀɪᴍᴇ ɢᴇɴᴇʀᴀᴛɪᴏɴ ᴀssɪsᴛᴀɴᴛ • Role Panel"},
-                    }
-                ],
-            },
-        )
-        message_updated = True
-    except HTTPException:
-        pass
     return {"ok": True, "message_updated": message_updated}

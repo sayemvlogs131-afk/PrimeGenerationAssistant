@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth.jsx";
+import { useToast } from "../components/Toast.jsx";
 import profileImg from "../assets/prime-profile.jpg";
 
 const NAV_SECTIONS = [
@@ -79,6 +80,7 @@ export default function Layout({ guild, children }) {
   const location = useLocation();
   const navigate = useNavigate();
   const auth = useAuth();
+  const toast = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -94,12 +96,16 @@ export default function Layout({ guild, children }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
-  const suffix = location.pathname.split("/")[4] || "overview";
+  const suffix = location.pathname.split("/")[3] || "overview";
   const pageLabel = PAGE_TITLES[suffix] || "Dashboard";
 
   async function handleLogout() {
-    await auth.logout();
-    navigate("/", { replace: true });
+    try {
+      await auth.logout();
+      navigate("/", { replace: true });
+    } catch (e) {
+      toast.error(e.message || "Could not log out. Please try again.");
+    }
   }
 
   return (

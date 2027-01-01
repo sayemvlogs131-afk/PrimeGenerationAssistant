@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import logging
 import os
 import re
 from datetime import UTC, datetime
@@ -10,13 +10,19 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from backend.api.settings import normalize_setting_value
 from backend.config import web_settings
-from backend.security.deps import require_csrf
+from backend.security.deps import require_csrf, require_owner
 from backend.security.guild import get_authorized_guild
+from backend.security.sessions import Session
 
 router = APIRouter(prefix="/database", tags=["database"])
+log = logging.getLogger("prime-control")
 
-BACKUP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.db$")
+BACKUP_NAME_RE = re.compile(r"^bot-backup-\d{8}-\d{6}-\d{6}\.db$")
+BACKUP_GLOB = "bot-backup-*.db"
+MAX_IMPORT_ROWS = 100_000
+MAX_TABLE_ROWS = 50_000
 
 # Guild-scoped tables that can be exported / restored as JSON.
 # Each entry: (table, guild filter SQL, columns, has_auto_id)
@@ -58,6 +64,11 @@ CHILD_TABLES: dict[str, tuple[str, str, list[str]]] = {
         ["suggestion_id", "user_id", "vote"],
     ),
 }
+CHILD_PARENT = {
+    "ticket_members": ("tickets", "ticket_id"),
+    "giveaway_entries": ("giveaways", "giveaway_id"),
+    "suggestion_votes": ("suggestions", "suggestion_id"),
+}
 SETTINGS_COLUMNS = [
     "welcome_enabled", "welcome_channel_id", "welcome_message",
     "farewell_enabled", "farewell_channel_id", "farewell_message",
@@ -75,6 +86,11 @@ SETTINGS_COLUMNS = [
     "automod_action", "raid_protection_enabled",
     "update_channel_id", "update_last_version",
 ]
+# "levels" has no single-column unique id; it is handled with the guild tables
+# below (primary key is guild_id + user_id, so it is not listed as ID-keyed).
+ID_KEYED_TABLES = {
+    "warnings", "mod_cases", "tickets", "giveaways", "suggestions", "reaction_roles",
+}
 IMPORT_ORDER = [
     "guild_settings",
     "warnings",
@@ -115,6 +131,7 @@ DELETE_ORDER = [
     "automod_whitelist_roles",
     "automod_whitelist_channels",
     "auto_responses",
+    "guild_settings",
 ]
 
 
@@ -186,6 +203,52 @@ ALLOWED_COLUMNS = _allowed_columns()
 GUILD_SCOPED_SIMPLE = {t for t, _ in SIMPLE_GUILD_TABLES}
 
 
+def _positive_int(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise HTTPException(status_code=400, detail=f"Invalid {field}")
+    try:
+        parsed = int(value)
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"Invalid {field}")
+    if parsed <= 0:
+        raise HTTPException(status_code=400, detail=f"Invalid {field}")
+    return parsed
+
+
+def _normalize_imported_settings(raw_rows: Any, mode: str, current: dict[str, Any]) -> dict[str, Any]:
+    if raw_rows is None:
+        return {}
+    if not isinstance(raw_rows, list):
+        raise HTTPException(status_code=400, detail="Table guild_settings must be a list")
+    cleaned: dict[str, Any] = {}
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=400, detail="Invalid row in guild_settings")
+        for key in SETTINGS_COLUMNS:
+            if key in row:
+                cleaned[key] = normalize_setting_value(key, row[key])
+    if cleaned:
+        def _safe_int(value: Any, fallback: int) -> int:
+            try:
+                return int(value) if value is not None else fallback
+            except (TypeError, ValueError):
+                return fallback
+
+        low_raw = cleaned.get("level_min_xp")
+        high_raw = cleaned.get("level_max_xp")
+        if low_raw is None:
+            low = 15 if mode == "replace" else _safe_int(current.get("level_min_xp"), 15)
+        else:
+            low = int(low_raw)
+        if high_raw is None:
+            high = 25 if mode == "replace" else _safe_int(current.get("level_max_xp"), 25)
+        else:
+            high = int(high_raw)
+        if low > high:
+            raise HTTPException(status_code=400, detail="level_min_xp cannot be greater than level_max_xp")
+    return cleaned
+
+
 async def _import_snapshot(
     request: Request, guild_id: int, snapshot: dict[str, Any], mode: str
 ) -> dict[str, Any]:
@@ -208,70 +271,157 @@ async def _import_snapshot(
         if not isinstance(rows, list):
             raise HTTPException(status_code=400, detail=f"Table {table} must be a list")
         total_rows += len(rows)
-        if total_rows > 100_000:
+        if total_rows > MAX_IMPORT_ROWS:
             raise HTTPException(status_code=400, detail="Snapshot is too large")
-        if len(rows) > 50_000:
+        if len(rows) > MAX_TABLE_ROWS:
             raise HTTPException(status_code=400, detail=f"Table {table} has too many rows")
-
-    db = request.app.state.db
-    written: dict[str, int] = {}
-
-    async def insert_rows(table: str, rows: list[dict[str, Any]]) -> int:
-        count = 0
         for row in rows:
             if not isinstance(row, dict):
                 raise HTTPException(status_code=400, detail=f"Invalid row in {table}")
-            data = {k: v for k, v in row.items() if k in ALLOWED_COLUMNS[table]}
-            if not data:
-                continue
-            if table == "guild_settings":
-                for key in SETTINGS_COLUMNS:
-                    if key in data:
-                        await db.set_guild_setting(guild_id, key, data[key])
-                count += 1
-                continue
-            if table in GUILD_SCOPED_SIMPLE or table in ID_GUILD_TABLES:
-                data["guild_id"] = guild_id
-            cols = list(data.keys())
-            placeholders = ", ".join("?" for _ in cols)
-            col_sql = ", ".join(f'"{c}"' for c in cols)
-            if mode == "merge":
-                verb = "INSERT OR IGNORE"
-            else:
-                verb = "INSERT OR REPLACE"
-            await db.execute(
-                f"{verb} INTO {table} ({col_sql}) VALUES ({placeholders})",
-                tuple(data[c] for c in cols),
-            )
-            count += 1
-        return count
 
-    if mode == "replace":
-        for table in DELETE_ORDER:
-            if table in CHILD_TABLES:
-                _join_sql, fk, _cols = CHILD_TABLES[table]
-                parent = {
-                    "ticket_members": "tickets",
-                    "giveaway_entries": "giveaways",
-                    "suggestion_votes": "suggestions",
-                }[table]
-                await db.execute(
-                    f"DELETE FROM {table} WHERE {fk} IN (SELECT id FROM {parent} WHERE guild_id=?)",
-                    (guild_id,),
+    db = request.app.state.db
+    current_settings = await db.get_guild_settings(guild_id)
+    cleaned_settings = _normalize_imported_settings(
+        raw_tables.get("guild_settings"), mode, current_settings
+    )
+    written: dict[str, int] = {}
+
+    try:
+        async with db.transaction() as tx:
+            if mode == "replace":
+                for table in DELETE_ORDER:
+                    if table in CHILD_TABLES:
+                        parent, fk = CHILD_PARENT[table]
+                        await tx.execute(
+                            f"DELETE FROM {table} WHERE {fk} IN (SELECT id FROM {parent} WHERE guild_id=?)",
+                            (guild_id,),
+                        )
+                    else:
+                        await tx.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
+
+            now = datetime.now(UTC).isoformat()
+            if mode == "replace":
+                await tx.execute(
+                    "INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, ?, ?)",
+                    (guild_id, now, now),
                 )
             else:
-                await db.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
+                await tx.execute(
+                    "INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(guild_id) DO NOTHING",
+                    (guild_id, now, now),
+                )
+            for key, value in cleaned_settings.items():
+                if key not in SETTINGS_COLUMNS:
+                    continue
+                await tx.execute(
+                    f"UPDATE guild_settings SET {key} = ?, updated_at = ? WHERE guild_id = ?",
+                    (value, now, guild_id),
+                )
+            settings_rows = raw_tables.get("guild_settings")
+            if isinstance(settings_rows, list) and settings_rows:
+                written["guild_settings"] = len(settings_rows)
 
-    for table in IMPORT_ORDER:
-        rows = raw_tables.get(table)
-        if rows is None:
-            continue
-        written[table] = await insert_rows(table, rows)
+            for table in IMPORT_ORDER:
+                if table == "guild_settings":
+                    continue
+                rows = raw_tables.get(table)
+                if not rows:
+                    continue
+                count = 0
+                for row in rows:
+                    data = {k: v for k, v in row.items() if k in ALLOWED_COLUMNS[table]}
+                    if not data:
+                        continue
+                    if table in ID_KEYED_TABLES:
+                        if "id" in data:
+                            row_id = _positive_int(data["id"], f"{table}.id")
+                            data["id"] = row_id
+                            existing = await tx.fetchone(
+                                f"SELECT guild_id FROM {table} WHERE id=?", (row_id,)
+                            )
+                            if existing is not None and str(existing["guild_id"]) != str(guild_id):
+                                raise HTTPException(
+                                    status_code=400,
+                                    detail=f"Row id {row_id} in {table} belongs to another server",
+                                )
+                        data["guild_id"] = guild_id
+                        cols = list(data.keys())
+                        placeholders = ", ".join("?" for _ in cols)
+                        col_sql = ", ".join(f'"{c}"' for c in cols)
+                        verb = "INSERT OR IGNORE" if mode == "merge" else "INSERT"
+                        await tx.execute(
+                            f"{verb} INTO {table} ({col_sql}) VALUES ({placeholders})",
+                            tuple(data[c] for c in cols),
+                        )
+                    elif table in GUILD_SCOPED_SIMPLE:
+                        data["guild_id"] = guild_id
+                        cols = list(data.keys())
+                        placeholders = ", ".join("?" for _ in cols)
+                        col_sql = ", ".join(f'"{c}"' for c in cols)
+                        verb = "INSERT OR IGNORE" if mode == "merge" else "INSERT OR REPLACE"
+                        await tx.execute(
+                            f"{verb} INTO {table} ({col_sql}) VALUES ({placeholders})",
+                            tuple(data[c] for c in cols),
+                        )
+                    elif table in CHILD_TABLES:
+                        parent, fk = CHILD_PARENT[table]
+                        if fk not in data:
+                            raise HTTPException(status_code=400, detail=f"Row in {table} is missing {fk}")
+                        parent_id = _positive_int(data[fk], f"{table}.{fk}")
+                        data[fk] = parent_id
+                        parent_row = await tx.fetchone(
+                            f"SELECT guild_id FROM {parent} WHERE id=?", (parent_id,)
+                        )
+                        if parent_row is None or str(parent_row["guild_id"]) != str(guild_id):
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Row in {table} references a record outside this server",
+                            )
+                        if table == "suggestion_votes":
+                            vote = data.get("vote")
+                            if isinstance(vote, bool) or vote not in (-1, 1):
+                                raise HTTPException(status_code=400, detail="Invalid suggestion vote value")
+                        cols = list(data.keys())
+                        placeholders = ", ".join("?" for _ in cols)
+                        col_sql = ", ".join(f'"{c}"' for c in cols)
+                        verb = "INSERT OR IGNORE" if mode == "merge" else "INSERT OR REPLACE"
+                        await tx.execute(
+                            f"{verb} INTO {table} ({col_sql}) VALUES ({placeholders})",
+                            tuple(data[c] for c in cols),
+                        )
+                    else:
+                        # e.g. levels: primary key is (guild_id, user_id), no row id.
+                        data["guild_id"] = guild_id
+                        cols = list(data.keys())
+                        placeholders = ", ".join("?" for _ in cols)
+                        col_sql = ", ".join(f'"{c}"' for c in cols)
+                        verb = "INSERT OR IGNORE" if mode == "merge" else "INSERT OR REPLACE"
+                        await tx.execute(
+                            f"{verb} INTO {table} ({col_sql}) VALUES ({placeholders})",
+                            tuple(data[c] for c in cols),
+                        )
+                    count += 1
+                written[table] = count
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.warning("Snapshot import failed for guild %s: %s", guild_id, exc)
+        raise HTTPException(
+            status_code=400,
+            detail="Snapshot could not be imported. Check that rows match the PRIME CONTROL export format.",
+        ) from exc
+
     return {"ok": True, "mode": mode, "written": written, "total_rows": sum(written.values())}
 
 
 @router.get("/{guild_id}/stats")
-async def database_stats(guild_id: int, request: Request, guild=Depends(get_authorized_guild)):
+async def database_stats(
+    guild_id: int,
+    request: Request,
+    guild=Depends(get_authorized_guild),
+    _owner: Session = Depends(require_owner),
+):
     db = request.app.state.db
     tables = [
         "guild_settings", "warnings", "mod_cases", "tickets", "ticket_members",
@@ -284,8 +434,7 @@ async def database_stats(guild_id: int, request: Request, guild=Depends(get_auth
     for table in tables:
         row = await db.fetchone(f"SELECT COUNT(*) AS c FROM {table}")
         total_counts[table] = int(row["c"]) if row else 0
-    backup_dir = Path(web_settings.backup_dir)
-    backups = sorted(backup_dir.glob("*.db")) if backup_dir.exists() else []
+    backups = _list_backups()
     file_size = None
     if not db.use_remote:
         try:
@@ -306,8 +455,17 @@ def _list_backups() -> list[dict[str, Any]]:
     backup_dir = Path(web_settings.backup_dir)
     if not backup_dir.exists():
         return []
+    paths = []
+    for path in backup_dir.glob(BACKUP_GLOB):
+        if not BACKUP_NAME_RE.match(path.name) or not path.is_file():
+            continue
+        paths.append(path)
+    try:
+        paths.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        pass
     out = []
-    for path in sorted(backup_dir.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for path in paths:
         try:
             stat = path.stat()
         except OSError:
@@ -321,7 +479,12 @@ def _list_backups() -> list[dict[str, Any]]:
 
 
 @router.get("/{guild_id}/backups")
-async def list_backups(guild_id: int, request: Request, guild=Depends(get_authorized_guild)):
+async def list_backups(
+    guild_id: int,
+    request: Request,
+    guild=Depends(get_authorized_guild),
+    _owner: Session = Depends(require_owner),
+):
     return {"backups": _list_backups()}
 
 
@@ -330,12 +493,14 @@ async def create_backup(
     guild_id: int,
     request: Request,
     guild=Depends(get_authorized_guild),
+    _owner: Session = Depends(require_owner),
     _=Depends(require_csrf),
 ):
     try:
         dest = await request.app.state.db.backup(web_settings.backup_dir)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Backup failed: {exc}")
+        log.exception("Database backup failed")
+        raise HTTPException(status_code=500, detail="Backup failed. Check the backend logs for details.") from exc
     path = Path(dest)
     stat = path.stat()
     return {
@@ -355,6 +520,7 @@ async def download_backup(
     filename: str,
     request: Request,
     guild=Depends(get_authorized_guild),
+    _owner: Session = Depends(require_owner),
 ):
     if not BACKUP_NAME_RE.match(filename) or "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid backup filename")

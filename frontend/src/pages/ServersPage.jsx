@@ -2,6 +2,7 @@
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../hooks/useAuth.jsx";
+import { useToast } from "../components/Toast.jsx";
 import { RefreshCw, Search, LogOut, Server } from "lucide-react";
 import bannerImg from "../assets/prime-banner.jpg";
 import profileImg from "../assets/prime-profile.jpg";
@@ -13,6 +14,7 @@ export default function ServersPage() {
   const [error, setError] = useState("");
   const nav = useNavigate();
   const auth = useAuth();
+  const toast = useToast();
 
   async function load() {
     setLoading(true); setError("");
@@ -23,7 +25,14 @@ export default function ServersPage() {
     finally { setLoading(false); }
   }
   useEffect(() => { load(); }, []);
-  async function logout() { await auth.logout(); nav("/", { replace: true }); }
+  async function logout() {
+    try {
+      await auth.logout();
+      nav("/", { replace: true });
+    } catch (e) {
+      toast.error(e.message || "Could not log out. Please try again.");
+    }
+  }
 
   const filtered = servers.filter(s => (s.name || "").toLowerCase().includes(q.toLowerCase()));
   return (

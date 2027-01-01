@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from backend.api.settings import serialize_settings
 from backend.security.deps import require_csrf
 from backend.security.guild import get_authorized_guild
+from backend.services.webhook_sender import build_avatar_url
 from backend.utils.rest_helpers import (
     TEXT_CHANNEL_TYPES,
     VOICE_CHANNEL_TYPES,
@@ -89,16 +90,20 @@ async def leveling(guild_id: int, request: Request, guild=Depends(get_authorized
     # Best-effort member enrichment for nice leaderboard labels.
     member_map: dict[str, dict[str, Any]] = {}
     try:
-        members = await request.app.state.discord.get_members(guild_id, limit=1000)
+        members = await request.app.state.discord.get_all_members(guild_id)
         for m in members or []:
             u = m.get("user") or {}
             if not u.get("id"):
                 continue
             avatar = u.get("avatar")
+            try:
+                avatar_url = build_avatar_url(int(u["id"]), str(avatar)) if avatar else None
+            except (TypeError, ValueError):
+                avatar_url = None
             member_map[str(u["id"])] = {
                 "display_name": m.get("nick") or u.get("global_name") or u.get("username"),
                 "username": u.get("username"),
-                "avatar": f"https://cdn.discordapp.com/avatars/{u['id']}/{avatar}.png?size=128" if avatar else None,
+                "avatar": avatar_url,
                 "bot": bool(u.get("bot")),
             }
     except Exception:

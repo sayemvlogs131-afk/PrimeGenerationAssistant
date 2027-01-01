@@ -6,34 +6,35 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.security.deps import require_csrf
 from backend.security.guild import get_authorized_guild
-from backend.utils.rest_helpers import validate_setting_ids
+from backend.utils.rest_helpers import parse_bool, validate_setting_ids
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 ALLOWED_SETTINGS = {
-    "welcome_enabled","welcome_channel_id","welcome_message","farewell_enabled","farewell_channel_id","farewell_message",
-    "log_channel_id","modlog_channel_id","message_log_channel_id","member_log_channel_id","server_log_channel_id",
-    "ticket_category_id","ticket_log_channel_id","ticket_staff_role_id","ticket_panel_message_id","ticket_panel_channel_id",
-    "ticket_counter","ticket_transcript_channel_id","autorole_enabled","level_enabled","level_announce_channel_id",
-    "level_cooldown_seconds","level_min_xp","level_max_xp","suggest_channel_id","automod_enabled","automod_spam_enabled",
-    "automod_mentions_enabled","automod_invites_enabled","automod_links_enabled","automod_badwords_enabled","automod_caps_enabled",
-    "automod_duplicate_enabled","automod_mention_limit","automod_spam_messages","automod_spam_seconds","automod_duplicate_messages",
-    "automod_action","raid_protection_enabled","update_channel_id",
+    "welcome_enabled", "welcome_channel_id", "welcome_message", "farewell_enabled", "farewell_channel_id", "farewell_message",
+    "log_channel_id", "modlog_channel_id", "message_log_channel_id", "member_log_channel_id", "server_log_channel_id",
+    "ticket_category_id", "ticket_log_channel_id", "ticket_staff_role_id", "ticket_panel_channel_id",
+    "ticket_counter", "ticket_transcript_channel_id", "autorole_enabled", "level_enabled", "level_announce_channel_id",
+    "level_cooldown_seconds", "level_min_xp", "level_max_xp", "suggest_channel_id", "automod_enabled", "automod_spam_enabled",
+    "automod_mentions_enabled", "automod_invites_enabled", "automod_links_enabled", "automod_badwords_enabled", "automod_caps_enabled",
+    "automod_duplicate_enabled", "automod_mention_limit", "automod_spam_messages", "automod_spam_seconds", "automod_duplicate_messages",
+    "automod_action", "raid_protection_enabled", "update_channel_id", "update_last_version",
 }
 
 CHANNEL_FIELDS = {
-    "welcome_channel_id","farewell_channel_id","log_channel_id","modlog_channel_id","message_log_channel_id",
-    "member_log_channel_id","server_log_channel_id","ticket_category_id","ticket_log_channel_id",
-    "ticket_panel_channel_id","ticket_transcript_channel_id","level_announce_channel_id","suggest_channel_id",
+    "welcome_channel_id", "farewell_channel_id", "log_channel_id", "modlog_channel_id", "message_log_channel_id",
+    "member_log_channel_id", "server_log_channel_id", "ticket_category_id", "ticket_log_channel_id",
+    "ticket_panel_channel_id", "ticket_transcript_channel_id", "level_announce_channel_id", "suggest_channel_id",
     "update_channel_id",
 }
 ROLE_FIELDS = {"ticket_staff_role_id"}
+ID_FIELDS = {"ticket_panel_message_id"}
 BOOL_FIELDS = {
-    "welcome_enabled","farewell_enabled","autorole_enabled","level_enabled","automod_enabled","automod_spam_enabled",
-    "automod_mentions_enabled","automod_invites_enabled","automod_links_enabled","automod_badwords_enabled",
-    "automod_caps_enabled","automod_duplicate_enabled","raid_protection_enabled",
+    "welcome_enabled", "farewell_enabled", "autorole_enabled", "level_enabled", "automod_enabled", "automod_spam_enabled",
+    "automod_mentions_enabled", "automod_invites_enabled", "automod_links_enabled", "automod_badwords_enabled",
+    "automod_caps_enabled", "automod_duplicate_enabled", "raid_protection_enabled",
 }
-TEXT_FIELDS = {"welcome_message", "farewell_message"}
+TEXT_FIELDS = {"welcome_message", "farewell_message", "update_last_version"}
 INT_RANGES: dict[str, tuple[int, int]] = {
     "level_cooldown_seconds": (10, 300),
     "level_min_xp": (1, 100),
@@ -50,7 +51,7 @@ AUTOMOD_ACTIONS = {"warn", "delete", "timeout"}
 def serialize_settings(settings: dict[str, Any] | Any) -> dict[str, Any]:
     """Return settings with Discord IDs as strings so browser JS keeps precision."""
     data = dict(settings or {})
-    for key in CHANNEL_FIELDS | ROLE_FIELDS | {"ticket_panel_message_id"}:
+    for key in CHANNEL_FIELDS | ROLE_FIELDS | ID_FIELDS:
         if key in data:
             value = data.get(key)
             try:
@@ -60,14 +61,14 @@ def serialize_settings(settings: dict[str, Any] | Any) -> dict[str, Any]:
     return data
 
 
-def _normalize_value(key: str, raw: Any) -> Any:
+def normalize_setting_value(key: str, raw: Any) -> Any:
     if key in BOOL_FIELDS:
-        if isinstance(raw, str):
-            return 1 if raw.strip().lower() in {"1", "true", "yes", "on"} else 0
-        return 1 if raw else 0
-    if key in CHANNEL_FIELDS or key in ROLE_FIELDS or key in INT_RANGES:
+        return 1 if parse_bool(raw, key) else 0
+    if key in CHANNEL_FIELDS or key in ROLE_FIELDS or key in ID_FIELDS or key in INT_RANGES:
         if raw in (None, "", 0, "0") and key not in INT_RANGES:
             return None
+        if isinstance(raw, bool):
+            raise HTTPException(status_code=400, detail=f"Invalid number for {key}")
         try:
             value = int(raw)
         except Exception:
@@ -91,6 +92,30 @@ def _normalize_value(key: str, raw: Any) -> Any:
     if isinstance(raw, str):
         return raw[:2000]
     return raw
+
+
+# Backwards-compatible private alias.
+_normalize_value = normalize_setting_value
+
+
+def _safe_stored_int(value: Any, default: int) -> int:
+    try:
+        if isinstance(value, bool):
+            return default
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+async def validate_level_bounds(values: dict[str, Any], current: dict[str, Any]) -> None:
+    min_xp = values.get("level_min_xp")
+    max_xp = values.get("level_max_xp")
+    if min_xp is None and max_xp is None:
+        return
+    low = int(min_xp) if min_xp is not None else _safe_stored_int(current.get("level_min_xp"), 15)
+    high = int(max_xp) if max_xp is not None else _safe_stored_int(current.get("level_max_xp"), 25)
+    if low > high:
+        raise HTTPException(status_code=400, detail="level_min_xp cannot be greater than level_max_xp")
 
 
 @router.get("/profile/{guild_id}")
@@ -152,26 +177,21 @@ async def patch_settings(guild_id: int, payload: dict[str, Any], request: Reques
     for key, raw in data.items():
         if key not in ALLOWED_SETTINGS:
             continue
-        cleaned[key] = _normalize_value(key, raw)
+        cleaned[key] = normalize_setting_value(key, raw)
 
     if not cleaned:
         raise HTTPException(status_code=400, detail="No valid settings were provided")
 
-    if cleaned.get("level_min_xp") is not None and cleaned.get("level_max_xp") is not None:
-        if cleaned["level_min_xp"] > cleaned["level_max_xp"]:
-            raise HTTPException(status_code=400, detail="level_min_xp cannot be greater than level_max_xp")
-    if cleaned.get("level_min_xp") is not None and cleaned.get("level_max_xp") is None:
-        current = await request.app.state.db.get_guild_settings(guild_id)
-        if cleaned["level_min_xp"] > int(current.get("level_max_xp") or 25):
-            raise HTTPException(status_code=400, detail="level_min_xp cannot be greater than level_max_xp")
-    if cleaned.get("level_max_xp") is not None and cleaned.get("level_min_xp") is None:
-        current = await request.app.state.db.get_guild_settings(guild_id)
-        if cleaned["level_max_xp"] < int(current.get("level_min_xp") or 15):
-            raise HTTPException(status_code=400, detail="level_min_xp cannot be greater than level_max_xp")
-
+    db = request.app.state.db
+    current = await db.get_guild_settings(guild_id)
+    await validate_level_bounds(cleaned, current)
     await validate_setting_ids(request, guild_id, cleaned, CHANNEL_FIELDS, ROLE_FIELDS)
 
-    db = request.app.state.db
-    for key, value in cleaned.items():
-        await db.set_guild_setting(guild_id, key, value)
-    return {"ok": True, "updated": serialize_settings({k: cleaned[k] for k in cleaned}), "settings": serialize_settings(await db.get_guild_settings(guild_id))}
+    # Persist every accepted field atomically so a failure cannot leave a
+    # half-applied settings patch behind.
+    await db.set_guild_settings(guild_id, cleaned)
+    return {
+        "ok": True,
+        "updated": serialize_settings({k: cleaned[k] for k in cleaned}),
+        "settings": serialize_settings(await db.get_guild_settings(guild_id)),
+    }

@@ -11,6 +11,7 @@ from backend.services.webhook_sender import send_as_member
 from backend.utils.rest_helpers import (
     TEXT_CHANNEL_TYPES,
     get_channel_from_guild,
+    parse_bool,
     parse_id,
 )
 
@@ -25,12 +26,7 @@ async def announce(
     guild=Depends(get_authorized_guild),
     session: Session = Depends(require_csrf),
 ):
-    try:
-        channel_id = int(payload.get("channel_id") or 0)
-    except Exception:
-        channel_id = 0
-    if channel_id <= 0:
-        raise HTTPException(status_code=400, detail="channel_id is required")
+    channel_id = parse_id(payload.get("channel_id"), "channel_id")
 
     send_as = str(payload.get("send_as") or "bot").strip().lower()
     if send_as not in {"bot", "member"}:
@@ -44,19 +40,34 @@ async def announce(
     content = str(payload.get("content") or "").strip()
     if len(content) > 2000:
         raise HTTPException(status_code=400, detail="Message content must be 2000 characters or fewer")
-    embed_data = payload.get("embed") or {}
-    mention_everyone = bool(payload.get("mention_everyone"))
+    raw_embed = payload.get("embed")
+    if raw_embed in (None, ""):
+        embed_data: dict[str, Any] = {}
+    elif isinstance(raw_embed, dict):
+        embed_data = raw_embed
+    else:
+        raise HTTPException(status_code=400, detail="embed must be an object")
+    mention_everyone = (
+        parse_bool(payload.get("mention_everyone"), "mention_everyone")
+        if "mention_everyone" in payload
+        else False
+    )
     embed = None
     if embed_data:
         title = str(embed_data.get("title") or "").strip()[:256] or None
         description = str(embed_data.get("description") or "").strip()[:4096] or None
-        color_raw = str(embed_data.get("color") or "#2B2D7F").lstrip("#")
-        try:
-            color = int(color_raw, 16)
-        except Exception:
-            color = 0x2B2D7F
+        color_raw = str(embed_data.get("color") or "#2B2D7F").strip().lstrip("#")
+        if not color_raw or len(color_raw) > 6 or any(ch not in "0123456789abcdefABCDEF" for ch in color_raw):
+            raise HTTPException(status_code=400, detail="Invalid embed color")
+        color = int(color_raw, 16)
+        if not 0 <= color <= 0xFFFFFF:
+            raise HTTPException(status_code=400, detail="Invalid embed color")
         if title or description:
-            embed = {"title": title, "description": description, "color": color}
+            embed = {"color": color}
+            if title:
+                embed["title"] = title
+            if description:
+                embed["description"] = description
             if embed_data.get("footer"):
                 embed["footer"] = {"text": str(embed_data["footer"])[:2048]}
             if embed_data.get("image"):
@@ -184,6 +195,9 @@ async def welcome_test(
     channel_id = s.get("welcome_channel_id")
     if not channel_id:
         raise HTTPException(status_code=400, detail="No welcome channel configured")
+    channel = await get_channel_from_guild(request, guild_id, int(channel_id))
+    if channel.get("type") not in TEXT_CHANNEL_TYPES:
+        raise HTTPException(status_code=400, detail="Welcome channel must be a text channel")
     template = s.get("welcome_message") or "Welcome {user} to **{server}**! You are member **#{member_count}**."
     name = guild.get("name") or "Server"
     member_count = guild.get("approximate_member_count") or "?"
@@ -216,6 +230,9 @@ async def farewell_test(
     channel_id = s.get("farewell_channel_id")
     if not channel_id:
         raise HTTPException(status_code=400, detail="No goodbye channel configured")
+    channel = await get_channel_from_guild(request, guild_id, int(channel_id))
+    if channel.get("type") not in TEXT_CHANNEL_TYPES:
+        raise HTTPException(status_code=400, detail="Farewell channel must be a text channel")
     template = s.get("farewell_message") or "{username} left **{server}**."
     name = guild.get("name") or "Server"
     member_count = guild.get("approximate_member_count") or "?"

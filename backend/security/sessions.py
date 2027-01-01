@@ -8,6 +8,7 @@ from typing import Any
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 365  # 1 year, sliding while the dashboard is used
+SESSION_TOUCH_INTERVAL_SECONDS = 60  # persist sliding activity at most once per minute
 
 SESSION_SCHEMA = """
 CREATE TABLE IF NOT EXISTS web_sessions (
@@ -70,6 +71,7 @@ class SessionStore:
         self._ttl = int(ttl_seconds)
         self._db = db
         self._sessions: dict[str, Session] = {}
+        self._touched: dict[str, float] = {}
 
     @property
     def ttl_seconds(self) -> int:
@@ -127,6 +129,7 @@ class SessionStore:
                 ),
             )
         self._sessions[sid] = session
+        self._touched[sid] = now
         return self._serializer.dumps(sid), session
 
     async def get(self, signed_cookie: str | None) -> Session | None:
@@ -136,32 +139,47 @@ class SessionStore:
             sid = str(self._serializer.loads(signed_cookie, max_age=self._ttl))
         except (BadSignature, SignatureExpired):
             return None
-        session = self._sessions.get(sid)
-        if session is None and self._db is not None:
+        now = time.time()
+        session: Session | None = None
+        if self._db is not None:
+            # Always verify against the database so a session revoked from
+            # another worker/process (or expired by cleanup) cannot be
+            # resurrected from the in-memory cache.
             row = await self._db.fetchone(
                 "SELECT * FROM web_sessions WHERE session_id = ?", (sid,)
             )
-            if row is not None:
-                session = _session_from_row(row)
-                self._sessions[sid] = session
+            if row is None:
+                self._sessions.pop(sid, None)
+                self._touched.pop(sid, None)
+                return None
+            session = _session_from_row(row)
+            self._sessions[sid] = session
+        else:
+            session = self._sessions.get(sid)
         if session is None:
             return None
-        now = time.time()
         if now - session.last_seen_at > self._ttl:
             await self.delete(sid)
             return None
-        # Throttled activity touch so persistent sessions stay alive.
-        if now - session.last_seen_at > 3600:
-            session.last_seen_at = now
-            if self._db is not None:
+        # Slide activity on every use in memory, and persist the new
+        # last_seen_at at most once per SESSION_TOUCH_INTERVAL_SECONDS.
+        previous_seen = session.last_seen_at
+        session.last_seen_at = now
+        if self._db is not None:
+            last_touch = self._touched.get(sid, previous_seen)
+            if now - last_touch >= SESSION_TOUCH_INTERVAL_SECONDS:
                 await self._db.execute(
                     "UPDATE web_sessions SET last_seen_at = ? WHERE session_id = ?",
                     (now, sid),
                 )
+                self._touched[sid] = now
+            else:
+                self._touched[sid] = last_touch
         return session
 
     async def delete(self, session_id: str) -> None:
         self._sessions.pop(session_id, None)
+        self._touched.pop(session_id, None)
         if self._db is not None:
             await self._db.execute(
                 "DELETE FROM web_sessions WHERE session_id = ?", (session_id,)
@@ -175,6 +193,7 @@ class SessionStore:
         ]
         for sid in expired:
             self._sessions.pop(sid, None)
+            self._touched.pop(sid, None)
         if self._db is not None:
             await self._db.execute(
                 "DELETE FROM web_sessions WHERE last_seen_at < ?", (cutoff,)

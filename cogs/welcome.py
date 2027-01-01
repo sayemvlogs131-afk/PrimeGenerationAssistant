@@ -4,8 +4,11 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from config import ALLOWED_GUILD_ID
 from utils.checks import guild_only, is_admin
 from utils.embeds import base_embed, error_embed, success_embed
+
+MAX_MESSAGE_LENGTH = 1500
 
 
 def render_template(text: str, member: discord.Member) -> str:
@@ -34,10 +37,12 @@ class Welcome(commands.Cog):
     async def welcome_setup(self, interaction: discord.Interaction, channel: discord.TextChannel, message: str | None = None):
         gid = interaction.guild_id
         assert gid
-        await self.bot.db.set_guild_setting(gid, "welcome_enabled", 1)
-        await self.bot.db.set_guild_setting(gid, "welcome_channel_id", channel.id)
+        if message is not None and len(message) > MAX_MESSAGE_LENGTH:
+            return await interaction.response.send_message(embed=error_embed("Too Long", "Welcome message must be 1500 characters or less."), ephemeral=True)
+        values: dict[str, object] = {"welcome_enabled": 1, "welcome_channel_id": channel.id}
         if message:
-            await self.bot.db.set_guild_setting(gid, "welcome_message", message)
+            values["welcome_message"] = message
+        await self.bot.db.set_guild_settings(gid, values)
         await interaction.response.send_message(embed=success_embed("Welcome Configured", f"Welcome messages enabled in {channel.mention}."), ephemeral=True)
 
     @welcome.command(name="disable", description="Disable welcome messages.")
@@ -54,8 +59,7 @@ class Welcome(commands.Cog):
     @is_admin()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def welcome_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
-        await self.bot.db.set_guild_setting(interaction.guild_id, "welcome_channel_id", channel.id)
-        await self.bot.db.set_guild_setting(interaction.guild_id, "welcome_enabled", 1)
+        await self.bot.db.set_guild_settings(interaction.guild_id, {"welcome_channel_id": channel.id, "welcome_enabled": 1})
         await interaction.response.send_message(embed=success_embed("Welcome Channel Set", f"Welcome channel set to {channel.mention}. Welcome messages are enabled."), ephemeral=True)
 
     @welcome.command(name="message", description="Set the welcome message template.")
@@ -64,7 +68,7 @@ class Welcome(commands.Cog):
     @is_admin()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def welcome_message(self, interaction: discord.Interaction, message: str):
-        if len(message) > 1500:
+        if len(message) > MAX_MESSAGE_LENGTH:
             return await interaction.response.send_message(embed=error_embed("Too Long", "Welcome message must be 1500 characters or less."), ephemeral=True)
         await self.bot.db.set_guild_setting(interaction.guild_id, "welcome_message", message)
         await interaction.response.send_message(embed=success_embed("Welcome Message Set", "Welcome message template updated.\n\nPreview placeholders: `{user} {username} {server} {member_count} {user_id}`"), ephemeral=True)
@@ -74,7 +78,8 @@ class Welcome(commands.Cog):
     @is_admin()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def welcome_test(self, interaction: discord.Interaction):
-        assert isinstance(interaction.user, discord.Member)
+        if not isinstance(interaction.user, discord.Member):
+            return await interaction.response.send_message(embed=error_embed("Server Only", "Use this in a server."), ephemeral=True)
         await interaction.response.defer(ephemeral=True)
         ok, detail = await self._send_welcome(interaction.user, test=True)
         embed = success_embed("Test Sent", detail) if ok else error_embed("Test Failed", detail)
@@ -88,10 +93,12 @@ class Welcome(commands.Cog):
     async def farewell_setup(self, interaction: discord.Interaction, channel: discord.TextChannel, message: str | None = None):
         gid = interaction.guild_id
         assert gid
-        await self.bot.db.set_guild_setting(gid, "farewell_enabled", 1)
-        await self.bot.db.set_guild_setting(gid, "farewell_channel_id", channel.id)
+        if message is not None and len(message) > MAX_MESSAGE_LENGTH:
+            return await interaction.response.send_message(embed=error_embed("Too Long", "Farewell message must be 1500 characters or less."), ephemeral=True)
+        values: dict[str, object] = {"farewell_enabled": 1, "farewell_channel_id": channel.id}
         if message:
-            await self.bot.db.set_guild_setting(gid, "farewell_message", message)
+            values["farewell_message"] = message
+        await self.bot.db.set_guild_settings(gid, values)
         await interaction.response.send_message(embed=success_embed("Farewell Configured", f"Farewell messages enabled in {channel.mention}."), ephemeral=True)
 
     @farewell.command(name="disable", description="Disable farewell messages.")
@@ -108,8 +115,7 @@ class Welcome(commands.Cog):
     @is_admin()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def farewell_channel_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel):
-        await self.bot.db.set_guild_setting(interaction.guild_id, "farewell_channel_id", channel.id)
-        await self.bot.db.set_guild_setting(interaction.guild_id, "farewell_enabled", 1)
+        await self.bot.db.set_guild_settings(interaction.guild_id, {"farewell_channel_id": channel.id, "farewell_enabled": 1})
         await interaction.response.send_message(embed=success_embed("Farewell Channel Set", f"Farewell channel set to {channel.mention}. Farewell messages are enabled."), ephemeral=True)
 
     @farewell.command(name="message", description="Set the farewell message template.")
@@ -118,7 +124,7 @@ class Welcome(commands.Cog):
     @is_admin()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def farewell_message_cmd(self, interaction: discord.Interaction, message: str):
-        if len(message) > 1500:
+        if len(message) > MAX_MESSAGE_LENGTH:
             return await interaction.response.send_message(embed=error_embed("Too Long", "Message must be 1500 characters or less."), ephemeral=True)
         await self.bot.db.set_guild_setting(interaction.guild_id, "farewell_message", message)
         await interaction.response.send_message(embed=success_embed("Farewell Message Set", "Farewell message template updated."), ephemeral=True)
@@ -128,7 +134,8 @@ class Welcome(commands.Cog):
     @is_admin()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def farewell_test(self, interaction: discord.Interaction):
-        assert isinstance(interaction.user, discord.Member)
+        if not isinstance(interaction.user, discord.Member):
+            return await interaction.response.send_message(embed=error_embed("Server Only", "Use this in a server."), ephemeral=True)
         await interaction.response.defer(ephemeral=True)
         ok, detail = await self._send_farewell(interaction.user, test=True)
         embed = success_embed("Test Sent", detail) if ok else error_embed("Test Failed", detail)
@@ -202,10 +209,14 @@ class Welcome(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
+        if ALLOWED_GUILD_ID and member.guild.id != ALLOWED_GUILD_ID:
+            return
         await self._send_welcome(member)
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
+        if ALLOWED_GUILD_ID and member.guild.id != ALLOWED_GUILD_ID:
+            return
         await self._send_farewell(member)
 
 

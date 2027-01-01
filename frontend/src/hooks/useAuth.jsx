@@ -34,8 +34,11 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       await api("/auth/logout", { method: "POST" });
-    } catch {
-      // Clear local state regardless; the session cookie will expire server-side.
+    } catch (err) {
+      // Only treat the session as ended locally when the server confirms the
+      // session is already invalid. Other failures (network, server error)
+      // must surface so we never pretend a persistent session was revoked.
+      if (err?.status !== 401) throw err;
     }
     setCsrfToken("");
     setState({ loading: false, authenticated: false, user: null, denied: false });

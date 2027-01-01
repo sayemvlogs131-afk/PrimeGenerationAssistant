@@ -7,7 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import ALLOWED_GUILD_ID, settings
-from utils.checks import guild_only, is_admin, is_owner
+from utils.checks import guild_only, is_owner
 from utils.embeds import error_embed, success_embed
 
 

@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from backend.services.webhook_sender import build_avatar_url
 from database.database import Database
 
 log = logging.getLogger("prime-control.bot")
@@ -30,7 +31,7 @@ class RuntimeState:
         u = self.bot_user
         avatar = None
         if u and u.get("id") and u.get("avatar"):
-            avatar = f"https://cdn.discordapp.com/avatars/{u['id']}/{u['avatar']}.png?size=128"
+            avatar = build_avatar_url(int(u["id"]), str(u["avatar"]))
         return {
             "connected": self.connected,
             "user": ({"id": str(u.get("id")), "name": u.get("username"), "avatar": avatar} if u else None),

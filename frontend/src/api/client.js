@@ -26,7 +26,7 @@ function formatDetail(detail) {
   return detail ? String(detail) : "";
 }
 
-function notifyUnauthorized() {
+export function notifyUnauthorized() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("prime-control:unauthorized"));
   }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Clock,
   ExternalLink,
@@ -48,6 +48,7 @@ export default function GiveawaysPage({ guildId }) {
   const [createResult, setCreateResult] = useState(null);
   const [actionResult, setActionResult] = useState(null);
   const [entriesModal, setEntriesModal] = useState(null);
+  const entriesReq = useRef(0);
 
   const load = useCallback(async () => {
     try {
@@ -123,10 +124,17 @@ export default function GiveawaysPage({ guildId }) {
     }
   }
 
+  function closeEntries() {
+    entriesReq.current += 1;
+    setEntriesModal(null);
+  }
+
   async function viewEntries(giveaway) {
+    const reqId = ++entriesReq.current;
     setEntriesModal({ giveaway, loading: true, entries: [], giveawayInfo: giveaway });
     try {
       const res = await api(`/giveaways/${guildId}/${giveaway.id}/entries`);
+      if (entriesReq.current !== reqId) return;
       setEntriesModal({
         giveaway,
         loading: false,
@@ -134,6 +142,7 @@ export default function GiveawaysPage({ guildId }) {
         giveawayInfo: res.giveaway || giveaway,
       });
     } catch (e) {
+      if (entriesReq.current !== reqId) return;
       setEntriesModal(null);
       setErr(e.message);
       toast.error(e.message);
@@ -486,7 +495,7 @@ export default function GiveawaysPage({ guildId }) {
             ? `Entries · ${entriesModal.giveawayInfo.prize}`
             : "Giveaway Entries"
         }
-        onClose={() => setEntriesModal(null)}
+        onClose={closeEntries}
         footer={
           <div className="row wrap">
             {entriesModal?.giveawayInfo &&
@@ -496,14 +505,14 @@ export default function GiveawaysPage({ guildId }) {
                   className="btn primary small"
                   onClick={() => {
                     const g = entriesModal.giveawayInfo;
-                    setEntriesModal(null);
+                    closeEntries();
                     endGiveaway(g);
                   }}
                 >
                   <Trophy size={14} /> End Giveaway
                 </button>
               )}
-            <button type="button" className="btn ghost small" onClick={() => setEntriesModal(null)}>
+            <button type="button" className="btn ghost small" onClick={closeEntries}>
               Close
             </button>
           </div>

@@ -7,10 +7,12 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-# Load root .env first, then backend/.env (backend can override for web-specific vars)
+# Precedence: process environment > backend/.env > root .env. Backend-specific
+# web settings win over the shared bot .env, while explicit environment
+# variables always win over both files.
 ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
 load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
+load_dotenv(ROOT / ".env", override=False)
 
 
 def _get_int(name: str, default: int | None = None) -> int | None:

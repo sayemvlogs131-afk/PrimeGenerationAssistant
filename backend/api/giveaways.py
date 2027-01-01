@@ -198,7 +198,10 @@ async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
     after: str | None = None
     complete_read = True
     reactor_ids: set[int] = set()
-    for _ in range(100):
+    for page in range(100):
+        if page == 99:
+            # We cannot know whether page 100 would be non-empty; do not prune.
+            complete_read = False
         try:
             users = await api.get_reaction_users(
                 int(row["channel_id"]),
@@ -253,6 +256,7 @@ async def _reconcile_reaction_entries(request: Request, row: Any) -> int:
         last = users[-1]
         last_id = last.get("id") if isinstance(last, dict) else None
         if not last_id or str(last_id) == str(after):
+            complete_read = False
             break
         after = str(last_id)
 
@@ -278,8 +282,17 @@ async def list_giveaways(guild_id: int, request: Request, guild=Depends(get_auth
         (guild_id,),
     )
     out = [_giveaway_dict(row) for row in rows]
-    active = sum(1 for g in out if g["effective_status"] == "active")
-    return {"giveaways": out, "active": active, "total": len(out)}
+    all_rows = await request.app.state.db.fetchall(
+        "SELECT ended, ends_at FROM giveaways WHERE guild_id=?", (guild_id,)
+    )
+    now = datetime.now(UTC)
+    active = sum(
+        1
+        for r in all_rows
+        if int(r["ended"] or 0) == 0
+        and (_dt(r["ends_at"]) is None or _dt(r["ends_at"]) > now)
+    )
+    return {"giveaways": out, "active": active, "total": len(all_rows)}
 
 
 @router.post("/{guild_id}")
@@ -297,10 +310,16 @@ async def create_giveaway(
     channel = await get_channel_from_guild(request, guild_id, channel_id)
     if channel.get("type") not in TEXT_CHANNEL_TYPES:
         raise HTTPException(status_code=400, detail="Giveaway channel must be a text channel")
-    try:
-        winners = int(payload.get("winners_count") or 1)
-    except Exception:
-        raise HTTPException(status_code=400, detail="winners_count must be a number")
+    raw_winners = payload.get("winners_count")
+    if raw_winners in (None, ""):
+        winners = 1
+    else:
+        if isinstance(raw_winners, bool):
+            raise HTTPException(status_code=400, detail="winners_count must be a number")
+        try:
+            winners = int(raw_winners)
+        except Exception:
+            raise HTTPException(status_code=400, detail="winners_count must be a number")
     if not 1 <= winners <= 20:
         raise HTTPException(status_code=400, detail="winners_count must be between 1 and 20")
     duration_raw = str(payload.get("duration") or "").strip()
@@ -367,8 +386,8 @@ async def end_giveaway(
     winners = _pick(entries, int(row["winners_count"]))
     ended_at = datetime.now(UTC).isoformat()
     cur = await request.app.state.db.execute(
-        "UPDATE giveaways SET ended=1, ended_at=?, winner_ids=? WHERE id=? AND ended=0",
-        (ended_at, json.dumps(winners), giveaway_id),
+        "UPDATE giveaways SET ended=1, ended_at=?, winner_ids=? WHERE guild_id=? AND id=? AND ended=0",
+        (ended_at, json.dumps(winners), guild_id, giveaway_id),
     )
     if getattr(cur, "rowcount", 1) == 0:
         raise HTTPException(status_code=409, detail="Giveaway was already ended by another process.")
@@ -430,13 +449,23 @@ async def reroll_giveaway(
         count = int(payload.get("count") or 1)
     except Exception:
         count = 1
-    count = max(1, min(count, int(row["winners_count"]), len(entries)))
     previous = set(_winner_ids(row))
-    winners = _pick(entries, count, exclude=previous)
-    await request.app.state.db.execute(
-        "UPDATE giveaways SET winner_ids=? WHERE id=?",
-        (json.dumps(winners), giveaway_id),
+    previous_raw = str(row["winner_ids"]) if row["winner_ids"] is not None else ""
+    eligible = [uid for uid in entries if uid not in previous]
+    if previous and not eligible:
+        raise HTTPException(status_code=400, detail="No other entries are available to reroll")
+    pool = eligible if previous else entries
+    count = max(1, min(count, int(row["winners_count"]), len(pool)))
+    winners = _pick(pool, count)
+    # Compare-and-swap on winner_ids prevents two concurrent rerolls from
+    # both announcing winners based on the same previous result.
+    cur = await request.app.state.db.execute(
+        "UPDATE giveaways SET winner_ids=? WHERE guild_id=? AND id=? AND ended=1 "
+        "AND COALESCE(winner_ids, '')=?",
+        (json.dumps(winners), guild_id, giveaway_id, previous_raw),
     )
+    if getattr(cur, "rowcount", 1) == 0:
+        raise HTTPException(status_code=409, detail="Giveaway state changed while rerolling. Please refresh.")
     api = request.app.state.discord
     message_updated = False
     try:
@@ -476,8 +505,17 @@ async def cancel_giveaway(
 ):
     row = await _get_giveaway(request, guild_id, giveaway_id)
     db = request.app.state.db
-    await db.execute("DELETE FROM giveaway_entries WHERE giveaway_id=?", (giveaway_id,))
-    await db.execute("DELETE FROM giveaways WHERE id=?", (giveaway_id,))
+    async with db.transaction() as tx:
+        await tx.execute(
+            "DELETE FROM giveaway_entries WHERE giveaway_id IN "
+            "(SELECT id FROM giveaways WHERE guild_id=? AND id=?)",
+            (guild_id, giveaway_id),
+        )
+        cur = await tx.execute(
+            "DELETE FROM giveaways WHERE guild_id=? AND id=?", (guild_id, giveaway_id)
+        )
+        if getattr(cur, "rowcount", 1) == 0:
+            raise HTTPException(status_code=404, detail="Giveaway not found")
     message_updated = False
     try:
         await request.app.state.discord.edit_message(int(row["channel_id"]), int(row["message_id"]), {

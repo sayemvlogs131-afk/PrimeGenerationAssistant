@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import UTC, datetime
 
 import discord
@@ -24,8 +25,24 @@ def normalize_trigger(value: str) -> str:
     return " ".join((value or "").split()).strip().lower()
 
 
+def compile_trigger(trigger: str) -> re.Pattern[str] | None:
+    normalized = normalize_trigger(trigger)
+    if not normalized:
+        return None
+    parts = normalized.split()
+    core = r"\s+".join(re.escape(part) for part in parts)
+    left = r"(?<!\w)" if (normalized[0].isalnum() or normalized[0] == "_") else ""
+    right = r"(?!\w)" if (normalized[-1].isalnum() or normalized[-1] == "_") else ""
+    try:
+        return re.compile(left + core + right, re.IGNORECASE)
+    except re.error:
+        return None
+
+
 def _display_trigger(trigger: str) -> str:
     safe = trigger.replace("`", "'")
+    if len(safe) > 96:
+        safe = safe[:95] + "…"
     return f"`{safe}`"
 
 
@@ -35,14 +52,8 @@ def trigger_matches(content: str, trigger: str) -> bool:
     text = (content or "").strip()
     if not normalized or not text:
         return False
-    parts = normalized.split()
-    core = r"\s+".join(re.escape(part) for part in parts)
-    left = r"(?<!\w)" if (normalized[0].isalnum() or normalized[0] == "_") else ""
-    right = r"(?!\w)" if (normalized[-1].isalnum() or normalized[-1] == "_") else ""
-    try:
-        return re.search(left + core + right, text, re.IGNORECASE) is not None
-    except re.error:
-        return False
+    pattern = compile_trigger(normalized)
+    return pattern.search(text) is not None if pattern else False
 
 
 def _utcnow_iso() -> str:
@@ -52,8 +63,37 @@ def _utcnow_iso() -> str:
 class Autoresponses(commands.Cog):
     """Saved chat replies triggered by words or phrases."""
 
+    CACHE_TTL = 30.0
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        # guild_id -> (cached_at_monotonic, [(pattern, response), ...])
+        self._cache: dict[int, tuple[float, list[tuple[re.Pattern[str], str]]]] = {}
+
+    def _invalidate(self, guild_id: int) -> None:
+        self._cache.pop(guild_id, None)
+
+    async def _get_responses(self, guild_id: int) -> list[tuple[re.Pattern[str], str]]:
+        now = time.monotonic()
+        cached = self._cache.get(guild_id)
+        if cached and now - cached[0] < self.CACHE_TTL:
+            return cached[1]
+        rows = await self.bot.db.fetchall(
+            "SELECT trigger, response FROM auto_responses WHERE guild_id = ? "
+            "ORDER BY LENGTH(trigger) DESC, trigger ASC",
+            (guild_id,),
+        )
+        compiled: list[tuple[re.Pattern[str], str]] = []
+        for row in rows:
+            response_text = str(row["response"] or "").strip()
+            if not response_text:
+                continue
+            pattern = compile_trigger(str(row["trigger"] or ""))
+            if pattern is None:
+                continue
+            compiled.append((pattern, response_text))
+        self._cache[guild_id] = (now, compiled)
+        return compiled
 
     autorespons = app_commands.Group(
         name="autorespons",
@@ -116,6 +156,7 @@ class Autoresponses(commands.Cog):
             "response = excluded.response, updated_at = excluded.updated_at",
             (gid, normalized, response_text, now, now),
         )
+        self._invalidate(gid)
         action = "updated" if existing else "saved"
         await interaction.response.send_message(
             embed=success_embed(
@@ -158,6 +199,7 @@ class Autoresponses(commands.Cog):
             "DELETE FROM auto_responses WHERE guild_id = ? AND trigger = ?",
             (gid, normalized),
         )
+        self._invalidate(gid)
         await interaction.response.send_message(
             embed=success_embed(
                 "Auto-Response Removed",
@@ -190,58 +232,51 @@ class Autoresponses(commands.Cog):
             "Auto Responses",
             f"**{len(rows)}** auto-response(s) saved for this server.",
         )
-        for row in rows[:20]:
+        for row in rows[:15]:
             response_text = " ".join(str(row["response"] or "").split())
-            if len(response_text) > 200:
-                response_text = response_text[:199].rstrip() + "…"
+            if len(response_text) > 120:
+                response_text = response_text[:119].rstrip() + "…"
             embed.add_field(
                 name=_display_trigger(str(row["trigger"] or "")),
                 value=response_text or "`Empty`",
                 inline=False,
             )
-        if len(rows) > 20:
+        if len(rows) > 15:
             embed.add_field(
                 name="More",
-                value=f"Showing the first 20 of {len(rows)}. Remove unused responses to see the rest.",
+                value=f"Showing the first 15 of {len(rows)}. Remove unused responses to see the rest.",
                 inline=False,
             )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        if message.guild is None or message.author.bot:
+        if message.guild is None or message.author.bot or message.webhook_id is not None:
             return
         if ALLOWED_GUILD_ID and message.guild.id != ALLOWED_GUILD_ID:
             return
-        content = message.content or ""
-        if not content.strip():
+        content = (message.content or "").strip()
+        if not content:
             return
-        rows = await self.bot.db.fetchall(
-            "SELECT trigger, response FROM auto_responses WHERE guild_id = ? "
-            "ORDER BY LENGTH(trigger) DESC, trigger ASC",
-            (message.guild.id,),
-        )
-        if not rows:
+        responses = await self._get_responses(message.guild.id)
+        if not responses:
             return
-        for row in rows:
-            trigger = str(row["trigger"] or "")
-            if not trigger_matches(content, trigger):
-                continue
-            response_text = str(row["response"] or "").strip()
-            if not response_text:
+        for pattern, response_text in responses:
+            if not pattern.search(content):
                 continue
             try:
                 await message.channel.send(
                     response_text[:2000],
                     allowed_mentions=NO_MENTIONS,
                 )
-            except discord.HTTPException:
+            except Exception:
                 log.warning(
                     "Failed to send auto-response in guild %s channel %s",
                     message.guild.id,
                     getattr(message.channel, "id", "?"),
+                    exc_info=True,
                 )
-            break
+            return
 
 
 async def setup(bot: commands.Bot) -> None:

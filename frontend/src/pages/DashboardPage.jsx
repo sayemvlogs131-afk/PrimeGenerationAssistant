@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useState } from "react";
+﻿import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import Layout from "../layouts/Layout.jsx";
@@ -24,16 +24,20 @@ export default function DashboardPage() {
   const [guild, setGuild] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const guildReq = useRef(0);
 
   const loadGuild = useCallback(async () => {
+    const reqId = ++guildReq.current;
     try {
       const d = await api(`/dashboard/${gid}/overview`);
+      if (guildReq.current !== reqId) return;
       setGuild(d.guild);
       setError("");
     } catch (e) {
+      if (guildReq.current !== reqId) return;
       setError(e.message);
     } finally {
-      setLoading(false);
+      if (guildReq.current === reqId) setLoading(false);
     }
   }, [gid]);
 
@@ -42,6 +46,9 @@ export default function DashboardPage() {
     setLoading(true);
     setError("");
     loadGuild();
+    return () => {
+      guildReq.current += 1;
+    };
   }, [loadGuild]);
 
   const onGuildChange = useCallback((patch) => {

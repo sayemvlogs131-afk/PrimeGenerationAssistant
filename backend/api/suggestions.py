@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.security.deps import require_csrf
 from backend.security.guild import get_authorized_guild
-from backend.utils.rest_helpers import TEXT_CHANNEL_TYPES, get_channel_from_guild
+from backend.utils.rest_helpers import parse_bool
 
 router = APIRouter(prefix="/suggestions", tags=["suggestions"])
 
@@ -127,19 +126,24 @@ async def review_suggestion(
     reason_raw = payload.get("reason")
     reason = str(reason_raw).strip()[:1000] if reason_raw is not None else None
     reason = reason or None
+    notify = parse_bool(payload["notify"], "notify") if "notify" in payload else True
 
     db = request.app.state.db
     row = await _get_suggestion(request, guild_id, suggestion_id)
     if new_status == "pending":
-        await db.execute(
-            "UPDATE suggestions SET status=?, reason=NULL, reviewed_by=NULL, reviewed_at=NULL WHERE id=?",
-            (new_status, suggestion_id),
+        cur = await db.execute(
+            "UPDATE suggestions SET status=?, reason=NULL, reviewed_by=NULL, reviewed_at=NULL "
+            "WHERE guild_id=? AND id=?",
+            (new_status, guild_id, suggestion_id),
         )
     else:
-        await db.execute(
-            "UPDATE suggestions SET status=?, reason=?, reviewed_by=?, reviewed_at=? WHERE id=?",
-            (new_status, reason, session.user_id, datetime.now(UTC).isoformat(), suggestion_id),
+        cur = await db.execute(
+            "UPDATE suggestions SET status=?, reason=?, reviewed_by=?, reviewed_at=? "
+            "WHERE guild_id=? AND id=?",
+            (new_status, reason, session.user_id, datetime.now(UTC).isoformat(), guild_id, suggestion_id),
         )
+    if getattr(cur, "rowcount", 1) == 0:
+        raise HTTPException(status_code=404, detail="Suggestion not found")
 
     up, down = await _vote_counts(request, suggestion_id)
     reviewer_id = session.user_id if new_status != "pending" else None
@@ -191,7 +195,7 @@ async def review_suggestion(
 
     # Notify the author via DM (best effort; Discord may block DMs).
     dm_sent = False
-    if new_status != "pending" and payload.get("notify", True):
+    if new_status != "pending" and notify:
         label, _ = STATUS_META[new_status]
         text = f"Your suggestion in **{guild.get('name', 'the server')}** was marked **{label}**."
         if reason:
@@ -207,8 +211,8 @@ async def review_suggestion(
         "SELECT s.*, "
         "(SELECT COUNT(*) FROM suggestion_votes v WHERE v.suggestion_id=s.id AND v.vote=1) AS upvotes, "
         "(SELECT COUNT(*) FROM suggestion_votes v WHERE v.suggestion_id=s.id AND v.vote=-1) AS downvotes "
-        "FROM suggestions s WHERE s.id=?",
-        (suggestion_id,),
+        "FROM suggestions s WHERE s.guild_id=? AND s.id=?",
+        (guild_id, suggestion_id),
     )
     return {
         "ok": True,
@@ -228,8 +232,17 @@ async def delete_suggestion(
 ):
     row = await _get_suggestion(request, guild_id, suggestion_id)
     db = request.app.state.db
-    await db.execute("DELETE FROM suggestion_votes WHERE suggestion_id=?", (suggestion_id,))
-    await db.execute("DELETE FROM suggestions WHERE id=?", (suggestion_id,))
+    async with db.transaction() as tx:
+        await tx.execute(
+            "DELETE FROM suggestion_votes WHERE suggestion_id IN "
+            "(SELECT id FROM suggestions WHERE guild_id=? AND id=?)",
+            (guild_id, suggestion_id),
+        )
+        cur = await tx.execute(
+            "DELETE FROM suggestions WHERE guild_id=? AND id=?", (guild_id, suggestion_id)
+        )
+        if getattr(cur, "rowcount", 1) == 0:
+            raise HTTPException(status_code=404, detail="Suggestion not found")
     message_deleted = False
     if row["channel_id"] and row["message_id"]:
         try:

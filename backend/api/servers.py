@@ -2,11 +2,12 @@
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.config import web_settings
 from backend.security.deps import require_owner
 from backend.security.sessions import Session
+from backend.services.webhook_sender import guild_icon_url
 
 router = APIRouter(prefix="/servers", tags=["servers"])
 
@@ -24,9 +25,7 @@ def _has_manage_perms(permissions: str | int | None, owner: bool) -> bool:
 
 
 def _icon_url(gid: str, icon: str | None) -> str | None:
-    if not icon:
-        return None
-    return f"https://cdn.discordapp.com/icons/{gid}/{icon}.png?size=128"
+    return guild_icon_url(gid, icon, 128)
 
 
 @router.get("")
@@ -42,6 +41,15 @@ async def list_servers(request: Request, session: Session = Depends(require_owne
             gid = str(g.get("id"))
             if web_settings.allowed_guild_id and gid != str(web_settings.allowed_guild_id):
                 continue
+            member_count = g.get("approximate_member_count")
+            if member_count is None:
+                # /users/@me/guilds does not include member counts; fetch the
+                # guild with_counts=true (cached) to fill it in.
+                try:
+                    full = await discord.get_guild(int(gid))
+                    member_count = full.get("approximate_member_count")
+                except HTTPException:
+                    member_count = None
             eligible.append({
                 "id": gid,
                 "name": g.get("name"),
@@ -50,7 +58,7 @@ async def list_servers(request: Request, session: Session = Depends(require_owne
                 "permissions": str(g.get("permissions") or "0"),
                 "bot_installed": True,
                 "bot_connected": True,
-                "member_count": g.get("approximate_member_count"),
+                "member_count": member_count,
             })
         eligible.sort(key=lambda x: (x.get("name") or "").lower())
         return {"servers": eligible}

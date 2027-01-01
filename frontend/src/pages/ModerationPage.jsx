@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Ban,
@@ -69,6 +69,8 @@ export default function ModerationPage({ guildId }) {
   const [warnLoading, setWarnLoading] = useState(false);
   const [warnErr, setWarnErr] = useState("");
   const [warningBusy, setWarningBusy] = useState("");
+  const warnReq = useRef(0);
+  const warnLookupRef = useRef(null);
 
   const load = useCallback(async () => {
     try {
@@ -76,23 +78,36 @@ export default function ModerationPage({ guildId }) {
       setCases(d.cases || []);
       setTotal(d.total || 0);
       setErr("");
-      if (warnLookup) {
-        const w = await api(`/moderation/${guildId}/warnings/${warnLookup}`);
-        setWarnings(w.warnings || []);
-      }
     } catch (e) {
       setErr(e.message);
     } finally {
       setLoading(false);
     }
-  }, [guildId, warnLookup]);
+  }, [guildId]);
+
+  const refreshWarnings = useCallback(async () => {
+    const target = warnLookupRef.current;
+    if (!target) return;
+    const reqId = ++warnReq.current;
+    try {
+      const w = await api(`/moderation/${guildId}/warnings/${target}`);
+      if (warnReq.current !== reqId || warnLookupRef.current !== target) return;
+      setWarnings(w.warnings || []);
+    } catch (e) {
+      if (warnReq.current !== reqId || warnLookupRef.current !== target) return;
+      setWarnErr(e.message);
+    }
+  }, [guildId]);
 
   useEffect(() => {
     setLoading(true);
     load();
   }, [load]);
 
-  useLiveRefresh(guildId, load);
+  useLiveRefresh(guildId, () => {
+    load();
+    refreshWarnings();
+  });
 
   const actionOptions = useMemo(() => {
     const present = new Set(cases.map((c) => c.action).filter(Boolean));
@@ -169,6 +184,16 @@ export default function ModerationPage({ guildId }) {
     }
   }
 
+  function resetWarnings() {
+    warnReq.current += 1;
+    warnLookupRef.current = null;
+    setWarnLookup(null);
+    setWarnings([]);
+    setWarnUserId("");
+    setWarnErr("");
+    setWarnLoading(false);
+  }
+
   async function lookupWarnings(e) {
     e?.preventDefault();
     const target = warnUserId.trim();
@@ -177,18 +202,23 @@ export default function ModerationPage({ guildId }) {
       setWarnErr("Enter a valid Discord user ID (digits only).");
       return;
     }
+    const reqId = ++warnReq.current;
+    warnLookupRef.current = null;
     setWarnLoading(true);
     setWarnings([]);
     setWarnLookup(null);
     try {
       const d = await api(`/moderation/${guildId}/warnings/${target}`);
+      if (warnReq.current !== reqId) return;
+      warnLookupRef.current = target;
       setWarnings(d.warnings || []);
       setWarnLookup(target);
     } catch (e2) {
+      if (warnReq.current !== reqId) return;
       setWarnErr(e2.message);
       toast.error(e2.message);
     } finally {
-      setWarnLoading(false);
+      if (warnReq.current === reqId) setWarnLoading(false);
     }
   }
 
@@ -207,13 +237,10 @@ export default function ModerationPage({ guildId }) {
         method: "DELETE",
       });
       toast.success(`Warning #${warning.id} cleared (case #${res.case_id}).`);
-      if (warnLookup) {
-        const d = await api(`/moderation/${guildId}/warnings/${warnLookup}`);
-        setWarnings(d.warnings || []);
-      }
       const c = await api(`/moderation/${guildId}/cases?limit=100`);
       setCases(c.cases || []);
       setTotal(c.total || 0);
+      await refreshWarnings();
     } catch (e) {
       setWarnErr(e.message);
       toast.error(e.message);
@@ -387,12 +414,7 @@ export default function ModerationPage({ guildId }) {
               <button
                 type="button"
                 className="btn ghost"
-                onClick={() => {
-                  setWarnLookup(null);
-                  setWarnings([]);
-                  setWarnUserId("");
-                  setWarnErr("");
-                }}
+                onClick={resetWarnings}
               >
                 <X size={14} /> Reset
               </button>

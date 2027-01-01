@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   Download,
@@ -46,6 +46,7 @@ export default function TicketsPage({ guildId }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [transcript, setTranscript] = useState(null);
+  const transcriptReq = useRef(0);
   const [panel, setPanel] = useState({
     channel_id: "",
     title: "Support Tickets",
@@ -123,12 +124,20 @@ export default function TicketsPage({ guildId }) {
     }
   }
 
+  function closeTranscript() {
+    transcriptReq.current += 1;
+    setTranscript(null);
+  }
+
   async function openTranscript(ticket) {
+    const reqId = ++transcriptReq.current;
     setTranscript({ open: true, loading: true, ticket, data: null });
     try {
       const data = await api(`/tickets/${guildId}/${ticket.id}/transcript`);
+      if (transcriptReq.current !== reqId) return;
       setTranscript({ open: true, loading: false, ticket, data });
     } catch (e) {
+      if (transcriptReq.current !== reqId) return;
       setTranscript(null);
       setErr(e.message);
       toast.error(e.message);
@@ -603,7 +612,7 @@ export default function TicketsPage({ guildId }) {
             ? `Transcript · Ticket #${String(transcript.ticket.ticket_number || 0).padStart(4, "0")}`
             : "Transcript"
         }
-        onClose={() => setTranscript(null)}
+        onClose={closeTranscript}
         wide
         footer={
           <div className="row wrap">
@@ -620,7 +629,7 @@ export default function TicketsPage({ guildId }) {
             >
               <Download size={14} /> Download .txt
             </button>
-            <button type="button" className="btn ghost small" onClick={() => setTranscript(null)}>
+            <button type="button" className="btn ghost small" onClick={closeTranscript}>
               Close
             </button>
           </div>

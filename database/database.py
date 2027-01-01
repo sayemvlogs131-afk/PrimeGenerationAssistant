@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -295,8 +296,58 @@ MIGRATION_COLUMNS: dict[str, dict[str, str]] = {
 }
 
 
+SETTING_KEYS = frozenset({
+    "welcome_enabled", "welcome_channel_id", "welcome_message",
+    "farewell_enabled", "farewell_channel_id", "farewell_message",
+    "log_channel_id", "modlog_channel_id", "message_log_channel_id",
+    "member_log_channel_id", "server_log_channel_id",
+    "ticket_category_id", "ticket_log_channel_id", "ticket_staff_role_id",
+    "ticket_panel_message_id", "ticket_panel_channel_id", "ticket_counter",
+    "ticket_transcript_channel_id", "autorole_enabled", "level_enabled",
+    "level_announce_channel_id", "level_cooldown_seconds", "level_min_xp",
+    "level_max_xp", "suggest_channel_id", "automod_enabled",
+    "automod_spam_enabled", "automod_mentions_enabled", "automod_invites_enabled",
+    "automod_links_enabled", "automod_badwords_enabled", "automod_caps_enabled",
+    "automod_duplicate_enabled", "automod_mention_limit", "automod_spam_messages",
+    "automod_spam_seconds", "automod_duplicate_messages", "automod_action",
+    "raid_protection_enabled", "update_channel_id", "update_last_version",
+    "updated_at",
+})
+
+
 def utcnow_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+class DatabaseTransaction:
+    """Query helper bound to an open :meth:`Database.transaction`.
+
+    All statements issued through this object share one connection-level
+    transaction and are committed (or rolled back) together when the context
+    manager exits. Always use this object rather than ``Database.execute``
+    inside a transaction, because the database lock is already held.
+    """
+
+    def __init__(self, db: "Database"):
+        self._db = db
+
+    async def execute(self, query: str, params: tuple[Any, ...] = ()) -> Any:
+        assert self._db.conn
+        if self._db.use_remote:
+            return await asyncio.to_thread(self._db.conn.execute, query, params)
+        return await self._db.conn.execute(query, params)
+
+    async def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Any | None:
+        cur = await self.execute(query, params)
+        if self._db.use_remote:
+            return await asyncio.to_thread(cur.fetchone)
+        return await cur.fetchone()
+
+    async def fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        cur = await self.execute(query, params)
+        if self._db.use_remote:
+            return list(await asyncio.to_thread(cur.fetchall))
+        return list(await cur.fetchall())
 
 
 class Database:
@@ -358,6 +409,24 @@ class Database:
                 else:
                     await self.conn.execute(stmt)
             await self._apply_migrations()
+            # Enforce at most one open ticket per (guild, owner). Close older
+            # duplicate open rows (possible before this constraint existed)
+            # before creating the partial unique index.
+            dedupe_sql = (
+                "UPDATE tickets SET status = 'closed', closed_at = COALESCE(closed_at, ?) "
+                "WHERE status = 'open' AND id NOT IN ("
+                "SELECT MAX(id) FROM tickets WHERE status = 'open' GROUP BY guild_id, owner_id)"
+            )
+            index_sql = (
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_open_owner "
+                "ON tickets (guild_id, owner_id) WHERE status = 'open'"
+            )
+            if self.use_remote:
+                await asyncio.to_thread(self.conn.execute, dedupe_sql, (utcnow_iso(),))
+                await asyncio.to_thread(self.conn.execute, index_sql)
+            else:
+                await self.conn.execute(dedupe_sql, (utcnow_iso(),))
+                await self.conn.execute(index_sql)
             await self._commit()
 
     async def _apply_migrations(self) -> None:
@@ -386,6 +455,33 @@ class Database:
                             f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"
                         )
 
+    @asynccontextmanager
+    async def transaction(self):
+        """Run multiple statements atomically under the connection lock."""
+        assert self.conn
+        async with self._lock:
+            if self.use_remote:
+                await asyncio.to_thread(self.conn.execute, "BEGIN")
+            else:
+                await self.conn.execute("BEGIN IMMEDIATE")
+            tx = DatabaseTransaction(self)
+            try:
+                yield tx
+            except BaseException:
+                try:
+                    if self.use_remote:
+                        await asyncio.to_thread(self.conn.rollback)
+                    else:
+                        await self.conn.rollback()
+                except Exception:
+                    pass
+                raise
+            else:
+                if self.use_remote:
+                    await asyncio.to_thread(self.conn.commit)
+                else:
+                    await self.conn.commit()
+
     async def execute(self, query: str, params: tuple[Any, ...] = ()) -> Any:
         assert self.conn
         async with self._lock:
@@ -409,22 +505,22 @@ class Database:
 
     async def fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Any | None:
         assert self.conn
-        if self.use_remote:
-            async with self._lock:
+        async with self._lock:
+            if self.use_remote:
                 cur = await asyncio.to_thread(self.conn.execute, query, params)
                 return await asyncio.to_thread(cur.fetchone)
-        async with self.conn.execute(query, params) as cur:
-            return await cur.fetchone()
+            async with self.conn.execute(query, params) as cur:
+                return await cur.fetchone()
 
     async def fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[Any]:
         assert self.conn
-        if self.use_remote:
-            async with self._lock:
+        async with self._lock:
+            if self.use_remote:
                 cur = await asyncio.to_thread(self.conn.execute, query, params)
                 return list(await asyncio.to_thread(cur.fetchall))
-        async with self.conn.execute(query, params) as cur:
-            rows = await cur.fetchall()
-            return list(rows)
+            async with self.conn.execute(query, params) as cur:
+                rows = await cur.fetchall()
+                return list(rows)
 
     # --------- Guild settings ---------
     async def ensure_guild(self, guild_id: int) -> None:
@@ -441,52 +537,47 @@ class Database:
         return dict(row) if row else {"guild_id": guild_id}
 
     async def set_guild_setting(self, guild_id: int, key: str, value: Any) -> None:
-        await self.ensure_guild(guild_id)
-        # whitelist keys to avoid SQL injection via column name
-        allowed = {
-            "welcome_enabled","welcome_channel_id","welcome_message","farewell_enabled","farewell_channel_id","farewell_message",
-            "log_channel_id","modlog_channel_id","message_log_channel_id","member_log_channel_id","server_log_channel_id",
-            "ticket_category_id","ticket_log_channel_id","ticket_staff_role_id","ticket_panel_message_id","ticket_panel_channel_id",
-            "ticket_counter","ticket_transcript_channel_id","autorole_enabled","level_enabled","level_announce_channel_id",
-            "level_cooldown_seconds","level_min_xp","level_max_xp","suggest_channel_id","automod_enabled","automod_spam_enabled",
-            "automod_mentions_enabled","automod_invites_enabled","automod_links_enabled","automod_badwords_enabled","automod_caps_enabled",
-            "automod_duplicate_enabled","automod_mention_limit","automod_spam_messages","automod_spam_seconds","automod_duplicate_messages",
-            "automod_action","raid_protection_enabled","update_channel_id","update_last_version","updated_at"
-        }
-        if key not in allowed:
-            raise ValueError(f"Invalid setting key: {key}")
-        await self.execute(f"UPDATE guild_settings SET {key} = ?, updated_at = ? WHERE guild_id = ?", (value, utcnow_iso(), guild_id))
+        await self.set_guild_settings(guild_id, {key: value})
+
+    async def set_guild_settings(self, guild_id: int, values: dict[str, Any]) -> None:
+        """Apply several settings in one atomic transaction."""
+        if not values:
+            return
+        for key in values:
+            if key not in SETTING_KEYS:
+                raise ValueError(f"Invalid setting key: {key}")
+        now = utcnow_iso()
+        async with self.transaction() as tx:
+            await tx.execute(
+                "INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(guild_id) DO NOTHING",
+                (guild_id, now, now),
+            )
+            for key, value in values.items():
+                # Keys are validated against SETTING_KEYS above.
+                await tx.execute(
+                    f"UPDATE guild_settings SET {key} = ?, updated_at = ? WHERE guild_id = ?",
+                    (value, now, guild_id),
+                )
 
     async def inc_ticket_counter(self, guild_id: int) -> int:
         """Atomically increment and return the guild ticket counter.
 
-        The whole read-modify-write happens under one lock acquisition so two
-        users opening tickets at the same time cannot receive the same number.
+        The UPDATE ... RETURNING statement is atomic at the database level, so
+        concurrent connections (bot + dashboard) cannot observe the same number.
         """
         now = utcnow_iso()
-        assert self.conn
-        ensure_sql = (
-            "INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(guild_id) DO NOTHING"
-        )
-        update_sql = (
-            "UPDATE guild_settings SET ticket_counter = COALESCE(ticket_counter, 0) + 1, updated_at = ? "
-            "WHERE guild_id = ?"
-        )
-        read_sql = "SELECT ticket_counter FROM guild_settings WHERE guild_id = ?"
-        async with self._lock:
-            if self.use_remote:
-                await asyncio.to_thread(self.conn.execute, ensure_sql, (guild_id, now, now))
-                await asyncio.to_thread(self.conn.execute, update_sql, (now, guild_id))
-                await asyncio.to_thread(self.conn.commit)
-                cur = await asyncio.to_thread(self.conn.execute, read_sql, (guild_id,))
-                row = await asyncio.to_thread(cur.fetchone)
-            else:
-                await self.conn.execute(ensure_sql, (guild_id, now, now))
-                await self.conn.execute(update_sql, (now, guild_id))
-                await self.conn.commit()
-                async with self.conn.execute(read_sql, (guild_id,)) as cur:
-                    row = await cur.fetchone()
+        async with self.transaction() as tx:
+            await tx.execute(
+                "INSERT INTO guild_settings (guild_id, created_at, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(guild_id) DO NOTHING",
+                (guild_id, now, now),
+            )
+            row = await tx.fetchone(
+                "UPDATE guild_settings SET ticket_counter = COALESCE(ticket_counter, 0) + 1, updated_at = ? "
+                "WHERE guild_id = ? RETURNING ticket_counter",
+                (now, guild_id),
+            )
         return int(row["ticket_counter"] or 0) if row else 1
 
     # --------- Moderation ---------
@@ -498,12 +589,19 @@ class Database:
         return int(cur.lastrowid)
 
     async def add_warning(self, guild_id: int, user_id: int, moderator_id: int, reason: str | None) -> int:
-        cur = await self.execute(
-            "INSERT INTO warnings (guild_id, user_id, moderator_id, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)",
-            (guild_id, user_id, moderator_id, reason, utcnow_iso()),
-        )
-        await self.add_mod_case(guild_id, user_id, moderator_id, "warn", reason)
-        return int(cur.lastrowid)
+        now = utcnow_iso()
+        async with self.transaction() as tx:
+            cur = await tx.execute(
+                "INSERT INTO warnings (guild_id, user_id, moderator_id, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)",
+                (guild_id, user_id, moderator_id, reason, now),
+            )
+            warning_id = int(cur.lastrowid)
+            await tx.execute(
+                "INSERT INTO mod_cases (guild_id, user_id, moderator_id, action, reason, created_at, extra) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (guild_id, user_id, moderator_id, "warn", reason, now, None),
+            )
+        return warning_id
 
     async def get_warnings(self, guild_id: int, user_id: int) -> list[Any]:
         return await self.fetchall(
@@ -532,16 +630,21 @@ class Database:
         if self.use_remote:
             await self._export_remote_to(dest)
         else:
-            # SQLite online backup API for consistency
-            async with aiosqlite.connect(dest) as dest_conn:
-                await self.conn.backup(dest_conn)
-        # Keep only last 10 backups
+            # SQLite online backup API for consistency. Hold the connection
+            # lock so concurrent queries cannot interfere with the backup.
+            async with self._lock:
+                async with aiosqlite.connect(dest) as dest_conn:
+                    await self.conn.backup(dest_conn)
+        # Retain only the newest 10 generated bot backups; never touch other
+        # files that happen to live in the backup directory.
         backups = sorted(
-            os.path.join(backup_dir, f)
-            for f in os.listdir(backup_dir)
-            if f.endswith(".db")
+            os.path.join(backup_dir, name)
+            for name in os.listdir(backup_dir)
+            if re.match(r"^bot-backup-\d{8}-\d{6}-\d{6}\.db$", name)
         )
         for old in backups[:-10]:
+            if os.path.abspath(old) == os.path.abspath(dest):
+                continue
             try:
                 os.remove(old)
             except OSError:
@@ -553,9 +656,9 @@ class Database:
 
         All source reads happen under a single lock acquisition so other bot
         operations cannot interleave writes between tables and produce a
-        half-updated snapshot.  The destination schema is derived from the
-        live source columns rather than a hard-coded DDL list so columns added
-        by a future migration are preserved.
+        half-updated snapshot. The destination is created from the canonical
+        schema (so primary keys, defaults and types are preserved), then any
+        extra live columns are added before copying rows.
         """
         assert self.conn
         async with self._lock:
@@ -577,11 +680,16 @@ class Database:
                 snapshots[table] = (columns, rows)
 
         async with aiosqlite.connect(dest) as out:
+            for stmt in SCHEMA_STATEMENTS:
+                await out.execute(stmt)
             for table, (columns, rows) in snapshots.items():
                 if not columns:
                     continue
-                definitions = ", ".join(f'"{c}"' for c in columns)
-                await out.execute(f"CREATE TABLE IF NOT EXISTS {table} ({definitions})")
+                cur = await out.execute(f"PRAGMA table_info({table})")
+                existing = {str(r[1]) for r in await cur.fetchall()}
+                for col in columns:
+                    if col not in existing:
+                        await out.execute(f'ALTER TABLE {table} ADD COLUMN "{col}"')
                 if not rows:
                     continue
                 placeholders = ", ".join("?" for _ in columns)

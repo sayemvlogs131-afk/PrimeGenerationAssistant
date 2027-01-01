@@ -5,6 +5,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -51,10 +52,14 @@ NO_STORE_PREFIXES = (
 async def lifespan(app: FastAPI):
     from database.database import Database
 
-    if web_settings.session_secret == "CHANGE_ME_TO_A_LONG_RANDOM_SECRET":
-        log.warning("SESSION_SECRET is using the insecure default. Set a strong value in backend/.env.")
+    if (
+        not web_settings.session_secret
+        or web_settings.session_secret == "CHANGE_ME_TO_A_LONG_RANDOM_SECRET"
+        or len(web_settings.session_secret) < 24
+    ):
+        raise RuntimeError("SESSION_SECRET must be set to a strong random value in backend/.env.")
     if not web_settings.owner_discord_id:
-        log.warning("OWNER_DISCORD_ID is not configured; owner-only checks will rely on session only.")
+        raise RuntimeError("OWNER_DISCORD_ID must be configured; refusing to start without an owner account.")
 
     db = Database(web_settings.database_path, remote_url=bot_settings.turso_url, auth_token=bot_settings.turso_auth_token)
     await db.init()
@@ -66,7 +71,6 @@ async def lifespan(app: FastAPI):
     # Session store is persisted in the shared DB so login survives restarts.
     app.state.sessions = SessionStore(web_settings.session_secret, db=db)
     await app.state.sessions.ensure_schema()
-    app.state.oauth_states = {}
     app.state.guild_perm_cache = {}
     app.state.login_limiter = RateLimiter(10, 60)
     app.state.api_limiter = RateLimiter(300, 60)
@@ -90,9 +94,6 @@ async def lifespan(app: FastAPI):
             await asyncio.sleep(300)
             await app.state.sessions.cleanup()
             now = time.time()
-            expired = [k for k, v in list(app.state.oauth_states.items()) if now - v > 600]
-            for k in expired:
-                app.state.oauth_states.pop(k, None)
             perm_cache = app.state.__dict__.get("guild_perm_cache")
             if isinstance(perm_cache, dict):
                 stale = [k for k, v in perm_cache.items() if now - v[0] > 300]
@@ -136,14 +137,21 @@ async def security_and_rate_limit(request: Request, call_next):
     return response
 
 
+def _cors_origins() -> list[str]:
+    origins = [web_settings.frontend_origin]
+    # Only allow local Vite preview origins when the dashboard itself is
+    # configured for local development.
+    host = urlsplit(web_settings.frontend_url).hostname
+    if host in {"localhost", "127.0.0.1"}:
+        for port in (5173, 4173):
+            origins.append(f"http://localhost:{port}")
+            origins.append(f"http://127.0.0.1:{port}")
+    return list(dict.fromkeys(origins))
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=list(dict.fromkeys([
-        web_settings.frontend_origin,
-        web_settings.frontend_url,
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ])),
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-CSRF-Token"],

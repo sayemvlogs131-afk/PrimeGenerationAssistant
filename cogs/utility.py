@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import platform
+import re
 
 import discord
 from discord import app_commands
@@ -264,7 +265,7 @@ class Utility(commands.Cog):
         assert interaction.guild
         m = member or interaction.user
         if not isinstance(m, discord.Member):
-            return
+            return await interaction.response.send_message(embed=error_embed("Member Not Found", "I couldn't resolve that member in this server."), ephemeral=True)
         roles = [r.mention for r in m.roles if r.name != "@everyone"]
         embed = base_embed(f"👤  User Info — {m.display_name}", f"{m.mention}")
         embed.set_thumbnail(url=m.display_avatar.url)
@@ -306,12 +307,17 @@ class Utility(commands.Cog):
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def channelinfo(self, interaction: discord.Interaction, channel: discord.abc.GuildChannel | None = None):
         ch = channel or interaction.channel
-        assert isinstance(ch, discord.abc.GuildChannel)
+        if not isinstance(ch, (discord.abc.GuildChannel, discord.Thread)):
+            return await interaction.response.send_message(embed=error_embed("Invalid Channel", "Choose a server channel."), ephemeral=True)
         embed = base_embed(f"📺  Channel Info — {ch.name}", f"{getattr(ch, 'mention', ch.name)}")
         embed.add_field(name="🆔 ID", value=str(ch.id), inline=True)
         embed.add_field(name="📂 Type", value=str(ch.type), inline=True)
         embed.add_field(name="📅 Created", value=f"<t:{int(ch.created_at.timestamp())}:R>", inline=True)
-        if isinstance(ch, discord.TextChannel):
+        if isinstance(ch, discord.Thread):
+            embed.add_field(name="🧵 Thread", value=f"Parent: {ch.parent.mention if ch.parent else 'Unknown'}", inline=True)
+            embed.add_field(name="🐢 Slowmode", value=f"{ch.slowmode_delay}s", inline=True)
+            embed.add_field(name="🔒 Locked", value=str(ch.locked), inline=True)
+        elif isinstance(ch, discord.TextChannel):
             embed.add_field(name="📝 Topic", value=ch.topic or "None", inline=False)
             embed.add_field(name="🐢 Slowmode", value=f"{ch.slowmode_delay}s", inline=True)
             embed.add_field(name="🔞 NSFW", value=str(ch.is_nsfw()), inline=True)
@@ -341,7 +347,10 @@ class Utility(commands.Cog):
     @app_commands.describe(question="Poll question", option1="Option 1", option2="Option 2", option3="Option 3", option4="Option 4", option5="Option 5")
     @guild_only()
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
-    async def poll(self, interaction: discord.Interaction, question: app_commands.Range[str, 1, 256], option1: app_commands.Range[str, 1, 100], option2: app_commands.Range[str, 1, 100], option3: app_commands.Range[str, 1, 100] | None = None, option4: app_commands.Range[str, 1, 100] | None = None, option5: app_commands.Range[str, 1, 100] | None = None):
+    async def poll(self, interaction: discord.Interaction, question: app_commands.Range[str, 1, 253], option1: app_commands.Range[str, 1, 100], option2: app_commands.Range[str, 1, 100], option3: app_commands.Range[str, 1, 100] | None = None, option4: app_commands.Range[str, 1, 100] | None = None, option5: app_commands.Range[str, 1, 100] | None = None):
+        question = question.strip()
+        if not question:
+            return await interaction.response.send_message(embed=error_embed("Invalid Question", "Please provide a poll question."), ephemeral=True)
         options = [o for o in [option1, option2, option3, option4, option5] if o]
         emojis = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"]
         desc = "\n".join(f"{emojis[i]}  {opt}" for i, opt in enumerate(options))
@@ -362,23 +371,29 @@ class Utility(commands.Cog):
     @is_admin()
     @app_commands.checks.bot_has_permissions(send_messages=True, embed_links=True)
     @app_commands.checks.cooldown(2, 15.0, key=lambda i: (i.guild_id, i.user.id))
-    async def embed_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel, title: app_commands.Range[str, 1, 256], description: app_commands.Range[str, 1, 4000], color: str | None = None):
+    async def embed_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel, title: app_commands.Range[str, 1, 253], description: app_commands.Range[str, 1, 4000], color: str | None = None):
         assert interaction.guild and isinstance(interaction.user, discord.Member)
+        title = title.strip()
+        if not title:
+            return await interaction.response.send_message(embed=error_embed("Invalid Title", "Please provide an embed title."), ephemeral=True)
         perms = channel.permissions_for(interaction.guild.me)
         if not (perms.send_messages and perms.embed_links):
             return await interaction.response.send_message(embed=error_embed("Missing Channel Permissions", f"I need Send Messages + Embed Links in {channel.mention}."), ephemeral=True)
         c = settings.default_color
         if color:
-            try:
-                c = int(color.strip().lstrip('#'), 16)
-            except ValueError:
-                return await interaction.response.send_message(embed=error_embed("Invalid Color", "Use a hex color like `#2B2D7F`."), ephemeral=True)
+            raw_color = color.strip()
+            if not re.fullmatch(r"#?[0-9a-fA-F]{6}", raw_color):
+                return await interaction.response.send_message(embed=error_embed("Invalid Color", "Use a 6-digit hex color like `#2B2D7F`."), ephemeral=True)
+            c = int(raw_color.lstrip('#'), 16)
         embed = base_embed(f"✨  {title}", description, color=c)
         if interaction.guild and interaction.guild.icon:
             embed.set_thumbnail(url=interaction.guild.icon.url)
             embed.set_author(name=interaction.guild.name, icon_url=interaction.guild.icon.url)
         embed.set_footer(text=f"{SERVER_NAME} • {BRAND_NAME}")
-        await channel.send(embed=embed)
+        try:
+            await channel.send(embed=embed)
+        except discord.HTTPException as exc:
+            return await interaction.response.send_message(embed=error_embed("Send Failed", f"I couldn't send the embed to {channel.mention}. ({exc})"), ephemeral=True)
         await interaction.response.send_message(embed=success_embed("Embed Sent", f"Your custom embed was sent to {channel.mention}."), ephemeral=True)
 
     @app_commands.command(name="announce", description="Send an announcement (admin).")
@@ -401,7 +416,10 @@ class Utility(commands.Cog):
         embed.set_footer(text=f"Announced by {interaction.user.display_name} • {SERVER_NAME}")
         content = "@everyone" if mention_everyone else None
         allowed = discord.AllowedMentions(everyone=mention_everyone, roles=False, users=True)
-        await channel.send(content=content, embed=embed, allowed_mentions=allowed)
+        try:
+            await channel.send(content=content, embed=embed, allowed_mentions=allowed)
+        except discord.HTTPException as exc:
+            return await interaction.response.send_message(embed=error_embed("Send Failed", f"I couldn't post the announcement in {channel.mention}. ({exc})"), ephemeral=True)
         await interaction.response.send_message(embed=success_embed("Announcement Sent", f"Announcement posted in {channel.mention}."), ephemeral=True)
 
 

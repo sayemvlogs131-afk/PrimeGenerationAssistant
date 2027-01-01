@@ -73,7 +73,7 @@ async def roles(guild_id: int, request: Request, guild=Depends(get_authorized_gu
             "name": r.get("name"),
             "position": r.get("position", 0),
             "managed": r.get("managed", False),
-            "color": f"#{int(r.get('color', 0)):06x}",
+            "color": f"#{int(r.get('color') or 0):06x}",
             "permissions": str(r.get("permissions", "0")),
             "hoist": bool(r.get("hoist")),
             "mentionable": bool(r.get("mentionable")),

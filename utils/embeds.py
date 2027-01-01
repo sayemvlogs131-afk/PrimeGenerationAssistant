@@ -55,6 +55,10 @@ def base_embed(
     hero: bool = True,
 ) -> discord.Embed:
     rendered = _hero_text(description) if hero and description else description
+    if rendered and len(rendered) > 4096:
+        rendered = rendered[:4093] + "..."
+    if title and len(title) > 256:
+        title = title[:253] + "..."
     embed = discord.Embed(
         title=title,
         description=rendered or None,

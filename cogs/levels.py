@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import random
 import time
@@ -9,9 +10,12 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from config import ALLOWED_GUILD_ID
 from utils.checks import guild_only, is_admin
 from utils.embeds import base_embed, error_embed, info_embed, success_embed
-from utils.permissions import bot_can_manage_role
+from utils.permissions import bot_can_manage_role, has_hierarchy_permission
+
+log = logging.getLogger("prime-bot")
 
 
 def level_for_xp(xp: int) -> int:
@@ -54,13 +58,12 @@ class Levels(commands.Cog):
         filled = int(round(pct * bar_len))
         bar = "█" * filled + "░" * (bar_len - filled)
 
-        # Rank position
-        rows = await self.bot.db.fetchall("SELECT user_id, xp FROM levels WHERE guild_id = ? ORDER BY xp DESC", (interaction.guild.id,))
-        rank_pos = 1
-        for i, r in enumerate(rows, start=1):
-            if int(r["user_id"]) == target.id:
-                rank_pos = i
-                break
+        # Rank position (count rows with more XP instead of loading everyone)
+        above = await self.bot.db.fetchone(
+            "SELECT COUNT(*) AS c FROM levels WHERE guild_id = ? AND xp > ?",
+            (interaction.guild.id, xp),
+        )
+        rank_pos = int(above["c"] or 0) + 1 if above else 1
 
         embed = base_embed(f"Rank — {target.display_name}", f"{target.mention}'s level progress in **{interaction.guild.name}**")
         embed.set_thumbnail(url=target.display_avatar.url)
@@ -97,11 +100,16 @@ class Levels(commands.Cog):
             return await interaction.response.send_message(embed=error_embed("Invalid Range", "min_xp cannot be greater than max_xp."), ephemeral=True)
         gid = interaction.guild_id
         assert gid
-        await self.bot.db.set_guild_setting(gid, "level_enabled", int(enabled))
-        await self.bot.db.set_guild_setting(gid, "level_announce_channel_id", announce_channel.id if announce_channel else None)
-        await self.bot.db.set_guild_setting(gid, "level_cooldown_seconds", int(cooldown_seconds))
-        await self.bot.db.set_guild_setting(gid, "level_min_xp", int(min_xp))
-        await self.bot.db.set_guild_setting(gid, "level_max_xp", int(max_xp))
+        await self.bot.db.set_guild_settings(
+            gid,
+            {
+                "level_enabled": int(enabled),
+                "level_announce_channel_id": announce_channel.id if announce_channel else None,
+                "level_cooldown_seconds": int(cooldown_seconds),
+                "level_min_xp": int(min_xp),
+                "level_max_xp": int(max_xp),
+            },
+        )
         await interaction.response.send_message(embed=success_embed("Levels Configured", f"Leveling **{'enabled' if enabled else 'disabled'}**.\nCooldown: `{cooldown_seconds}s`\nXP range: `{min_xp}-{max_xp}`\nAnnounce: {announce_channel.mention if announce_channel else 'same channel / none'}"), ephemeral=True)
 
     @levels.command(name="disable", description="Disable leveling in this server.")
@@ -136,10 +144,13 @@ class Levels(commands.Cog):
     @app_commands.checks.cooldown(3, 10.0, key=lambda i: (i.guild_id, i.user.id))
     async def add_reward(self, interaction: discord.Interaction, level: app_commands.Range[int, 1, 500], role: discord.Role):
         assert interaction.guild and isinstance(interaction.user, discord.Member)
+        ok, msg = has_hierarchy_permission(interaction.user, role)
+        if not ok:
+            return await interaction.response.send_message(embed=error_embed("Cannot Manage Role", msg), ephemeral=True)
         ok, msg = bot_can_manage_role(interaction.guild, role)
         if not ok:
             return await interaction.response.send_message(embed=error_embed("Cannot Manage Role", msg), ephemeral=True)
-        await self.bot.db.execute("INSERT OR REPLACE INTO level_rewards (guild_id, level, role_id) VALUES (?, ?, ?)", (interaction.guild_id, level, role.id))
+        await self.bot.db.execute("INSERT OR IGNORE INTO level_rewards (guild_id, level, role_id) VALUES (?, ?, ?)", (interaction.guild_id, level, role.id))
         await interaction.response.send_message(embed=success_embed("Reward Added", f"Members reaching level **{level}** will receive {role.mention}."), ephemeral=True)
 
     @levels.command(name="remove-reward", description="Remove a level reward.")
@@ -159,7 +170,10 @@ class Levels(commands.Cog):
         if not rows:
             return await interaction.response.send_message(embed=info_embed("Level Rewards", "No level rewards configured."), ephemeral=True)
         lines = [f"• Level **{r['level']}** → <@&{r['role_id']}>" for r in rows]
-        await interaction.response.send_message(embed=info_embed("Level Rewards", "\n".join(lines), hero=False), ephemeral=True)
+        description = "\n".join(lines)
+        if len(description) > 3900:
+            description = description[:3899].rstrip() + "…"
+        await interaction.response.send_message(embed=info_embed(f"Level Rewards ({len(rows)})", description, hero=False), ephemeral=True)
 
     @levels.command(name="disable-channel", description="Disable XP gain in a channel.")
     @app_commands.describe(channel="Channel to disable XP in")
@@ -181,10 +195,14 @@ class Levels(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if not message.guild or message.author.bot or not isinstance(message.author, discord.Member):
+        if not message.guild or message.author.bot or message.webhook_id is not None:
+            return
+        if ALLOWED_GUILD_ID and message.guild.id != ALLOWED_GUILD_ID:
+            return
+        if not isinstance(message.author, discord.Member):
             return
         # ignore commands-like invocations
-        if message.content.startswith(("/", "!", "?")):
+        if (message.content or "").startswith(("/", "!", "?")):
             return
         s = await self.bot.db.get_guild_settings(message.guild.id)
         if not s.get("level_enabled", 1):
@@ -192,6 +210,15 @@ class Levels(commands.Cog):
         # disabled channel?
         disabled = await self.bot.db.fetchone("SELECT 1 FROM level_disabled_channels WHERE guild_id = ? AND channel_id = ?", (message.guild.id, message.channel.id))
         if disabled:
+            return
+        # disabled role?
+        disabled_roles = {
+            int(r["role_id"])
+            for r in await self.bot.db.fetchall(
+                "SELECT role_id FROM level_disabled_roles WHERE guild_id = ?", (message.guild.id,)
+            )
+        }
+        if disabled_roles and any(r.id in disabled_roles for r in message.author.roles):
             return
         # cooldown
         key = (message.guild.id, message.author.id)
@@ -207,16 +234,21 @@ class Levels(commands.Cog):
             max_xp = min_xp
         gain = random.randint(min_xp, max_xp)
 
-        row = await self.bot.db.fetchone("SELECT xp, level FROM levels WHERE guild_id = ? AND user_id = ?", (message.guild.id, message.author.id))
-        old_xp = int(row["xp"]) if row else 0
-        old_level = int(row["level"]) if row else level_for_xp(old_xp)
-        new_xp = old_xp + gain
-        new_level = level_for_xp(new_xp)
-        await self.bot.db.execute(
-            "INSERT INTO levels (guild_id, user_id, xp, level, last_xp_at) VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(guild_id, user_id) DO UPDATE SET xp=excluded.xp, level=excluded.level, last_xp_at=excluded.last_xp_at",
-            (message.guild.id, message.author.id, new_xp, new_level, datetime.now(UTC).isoformat())
-        )
+        try:
+            row = await self.bot.db.fetchone("SELECT xp, level FROM levels WHERE guild_id = ? AND user_id = ?", (message.guild.id, message.author.id))
+            old_xp = int(row["xp"]) if row else 0
+            old_level = int(row["level"]) if row else level_for_xp(old_xp)
+            new_xp = old_xp + gain
+            new_level = level_for_xp(new_xp)
+            await self.bot.db.execute(
+                "INSERT INTO levels (guild_id, user_id, xp, level, last_xp_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(guild_id, user_id) DO UPDATE SET xp=excluded.xp, level=excluded.level, last_xp_at=excluded.last_xp_at",
+                (message.guild.id, message.author.id, new_xp, new_level, datetime.now(UTC).isoformat())
+            )
+        except Exception:
+            self._cooldowns.pop(key, None)
+            log.warning("Failed to save XP for member %s in guild %s", message.author.id, message.guild.id, exc_info=True)
+            return
 
         if new_level > old_level:
             # level up

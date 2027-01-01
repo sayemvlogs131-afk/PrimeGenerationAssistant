@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { API_BASE } from "../api/client";
+import { API_BASE, notifyUnauthorized } from "../api/client";
 
 /**
  * Subscribe to shared-database change notifications for a guild.
@@ -20,6 +20,25 @@ export function useLiveRefresh(guildId, onChange, enabled = true) {
     let lastSignature = "";
     let baselineSet = false;
 
+    const stop = () => {
+      stopped = true;
+      clearTimeout(debounceTimer);
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (es) {
+        es.close();
+        es = null;
+      }
+    };
+
+    const handleUnauthorized = () => {
+      if (stopped) return;
+      stop();
+      notifyUnauthorized();
+    };
+
     const trigger = () => {
       if (stopped) return;
       clearTimeout(debounceTimer);
@@ -32,13 +51,17 @@ export function useLiveRefresh(guildId, onChange, enabled = true) {
       if (stopped) return;
       try {
         const res = await fetch(`${API_BASE}/events/${guildId}/changes`, { credentials: "include" });
+        if (res.status === 401) {
+          handleUnauthorized();
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           const sig = data?.signature || "";
           if (!baselineSet) {
             baselineSet = true;
             lastSignature = sig;
-          } else if (sig && sig !== lastSignature) {
+          } else if (sig !== lastSignature) {
             lastSignature = sig;
             trigger();
           }
@@ -59,10 +82,13 @@ export function useLiveRefresh(guildId, onChange, enabled = true) {
         es = new EventSource(`${API_BASE}/events/${guildId}/stream`, { withCredentials: true });
         es.addEventListener("update", trigger);
         es.onerror = () => {
+          if (stopped) return;
           if (es) {
             es.close();
             es = null;
           }
+          // If the session is no longer valid, polling will detect the 401 and
+          // end the dashboard session instead of silently keeping stale data.
           startPolling();
         };
       } catch {
@@ -73,10 +99,7 @@ export function useLiveRefresh(guildId, onChange, enabled = true) {
     }
 
     return () => {
-      stopped = true;
-      clearTimeout(debounceTimer);
-      if (pollTimer) clearInterval(pollTimer);
-      if (es) es.close();
+      stop();
     };
   }, [guildId, enabled]);
 }
